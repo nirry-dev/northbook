@@ -430,6 +430,12 @@ fn a_close_needs_the_account_and_a_loss_stop_lets_it_finish() {
     list(&mut o, &[("SPY", 100.0)]);
     o.carry_on("SPY", Price::Ibkr, 19.0, 19.01);
     assert_eq!((o.list[1].limit, sent(&rx).len(), o.alarm.as_deref()), (18.99, 1, None));
+    // One that is turned down on its way out has not been sent, so it does not count toward the day's orders.
+    let (mut o, _rx) = paper(Route::Send, None);
+    let b = o.act(&signal(10.0));
+    assert_eq!(o.sent_today(), 1);
+    o.decline(&b, "The market is closed");
+    assert_eq!((state(&mut o, &b), o.sent_today()), ((State::Refused, "The market is closed".into()), 0));
     // The daily loss limit cancels the buy but leaves the sale alone.
     let (mut o, rx) = paper(Route::Send, None);
     o.held.insert("SPY".into(), own("SPY", 100.0, 20.0));
