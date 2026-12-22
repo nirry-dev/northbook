@@ -1,18 +1,25 @@
 """A stand-in IB Gateway that speaks IBKR's real wire protocol (server version 228).
 
-It exists so the adapter is tested over a socket, byte for byte, with IBKR's own
-protobuf messages, and so that the pacing and venue rules have something on the
+It exists so the adapters are tested over a socket, byte for byte, with IBKR's own
+protobuf messages, and so that the pacing, venue and order rules have something on the
 other end that rejects what the real gateway would reject. It serves simulated
 prices only. Run it on its own with: python -m northbook.ibkr.fakegateway
+
+The order behaviour (which messages come, in what order, with which codes) follows what the
+ibapi crate's authors recorded from real paper gateways: docs/wire-facts/orders.md, version 6.2.0.
 """
 import argparse
 import asyncio
+from dataclasses import dataclass
 import datetime as dt
+import functools
 import importlib
 import struct
 import time
+from zoneinfo import ZoneInfo
 import numpy as np
 from ..market import sim
+from .rules import Fees
 
 pb = lambda name: getattr(importlib.import_module(f"ib_async._pb.{name}_pb2"), name)
 
@@ -24,22 +31,46 @@ MASTER = {   # symbol, currency -> conId, primary exchange, valid exchanges, nam
     ("XIU", "CAD"): (73128548, "TSE", "SMART,TSE,OMEGA", "iShares S&P/TSX 60"),
     ("DLR.U", "USD"): (88385277, "TSE", "SMART,TSE", "Global X US Dollar Currency"),
 }
+for _k, (_s, _x) in enumerate([("IWM", "ARCA"), ("EFA", "ARCA"), ("EEM", "ARCA"), ("EWC", "ARCA"), ("EWA", "ARCA"), ("TLT", "NASDAQ"), ("IEF", "NASDAQ"),
+                               ("LQD", "ARCA"), ("GLD", "ARCA"), ("SLV", "ARCA"), ("DBC", "ARCA"), ("XLB", "ARCA"), ("XLE", "ARCA"), ("XLF", "ARCA"),
+                               ("XLI", "ARCA"), ("XLK", "ARCA"), ("XLP", "ARCA"), ("XLU", "ARCA"), ("XLV", "ARCA"), ("XLY", "ARCA")]):
+    MASTER[_s, "USD"] = (900_001 + _k, _x, f"SMART,{_x}", _s)              # made-up ids for the lab's other funds
 LOT = 100
+NY = ZoneInfo("America/New_York")
+WORKING = ("PreSubmitted", "Submitted")
+TOO_LARGE = 1_000_000.0         # US dollars; the real limit depends on the account
+
+
+@dataclass
+class Rec:
+    """One order as the gateway knows it."""
+    client: int
+    contract: object
+    order: object
+    perm: int
+    state: str = "Held"
+    filled: float = 0.0
+    cash: float = 0.0
+    fees: float = 0.0
 
 
 STAND_IN = "DUSTANDIN"          # the terminal looks for this account so invented prices are never labelled as IBKR's
 
 
 class FakeGateway:
-    def __init__(self, port=0, account="DU1234567", scale=1.0, speed=1.0, seed=5, symbol_price=600.0):
+    def __init__(self, port=0, account="DU1234567", scale=1.0, speed=1.0, seed=5, symbol_price=600.0, session="open", fills=True):
+        """`session` is open, before (opens in an hour) or closed (opens in three days)."""
         self.port, self.account, self.scale, self.speed, self.seed = port, account, scale, speed, seed
-        self.price = symbol_price
+        self.price, self.session, self.fills = symbol_price, session, fills
         self.orders, self.requests, self.violations, self.clients = [], [], [], {}
         self.server, self.tasks = None, set()
+        self.book, self.done, self.held, self.quotes = {}, [], {}, {}        # orders, executions, shares by contract, live quotes
+        self.cash, self.watch, self.pnl = 0.0, set(), {}
 
     async def __aenter__(self):
         self.server = await asyncio.start_server(self._client, "127.0.0.1", self.port)
         self.port = self.server.sockets[0].getsockname()[1]
+        self.tasks.add(asyncio.ensure_future(self._market()))
         return self
 
     async def __aexit__(self, *_):
@@ -76,6 +107,9 @@ class FakeGateway:
         finally:
             for t in streams.values():
                 t.cancel()
+            self.clients.pop(w, None)
+            self.watch.discard(w)
+            self.pnl.pop(w, None)
             w.close()
 
     def _handle(self, w, mid, raw, streams, hist):
@@ -86,11 +120,38 @@ class FakeGateway:
         self.requests.append(mid)
         now = time.monotonic()
         if mid == 71:
-            self.clients[w] = read("StartApiRequest").clientId
-            self._send(w, 9, "NextValidId", orderId=1)
+            me = read("StartApiRequest").clientId
+            if me in self.clients.values():
+                self._error(w, -1, 326, "Unable to connect as the client id is already in use. Retry with a unique client id.")
+                return w.close()
+            self.clients[w] = me
+            self._send(w, 9, "NextValidId", orderId=self._top(me) + 1)
             self._send(w, 15, "ManagedAccounts", accountsList=self.account)
+        elif mid == 8:
+            self._send(w, 9, "NextValidId", orderId=self._top(self.clients[w]) + 1)
         elif mid == 61:
+            for cid in self.held:
+                self._position(w, cid)
             self._send(w, 62, "PositionEnd")
+            self.watch.add(w)
+        elif mid == 64:
+            self.watch.discard(w)
+        elif mid == 92:
+            self.pnl[w] = read("PnLRequest").reqId
+            self._profit(w)
+        elif mid == 93:
+            self.pnl.pop(w, None)
+        elif mid in (5, 16):
+            for r in reversed(list(self.book.values())):
+                if r.state in WORKING and (mid == 16 or r.client == self.clients[w]):
+                    self._show(r, w)
+            self._send(w, 53, "OpenOrdersEnd")
+        elif mid == 7:
+            q = read("ExecutionRequest")
+            for r, x, fee in self.done:
+                if q.executionFilter.clientId in (0, r.client):
+                    self._execution(w, r, x, fee, q.reqId)
+            self._send(w, 55, "ExecutionDetailsEnd", reqId=q.reqId)
         elif mid == 9:
             q = read("ContractDataRequest")
             for (sym, cur), (cid, prim, valid, name) in MASTER.items():
@@ -99,7 +160,7 @@ class FakeGateway:
                         conId=cid, symbol=sym, secType="STK", exchange=q.contract.exchange or "SMART", primaryExch=prim,
                         currency=cur, localSymbol=sym, tradingClass=sym),
                         contractDetails=dict(marketName=sym, minTick="0.01", validExchanges=valid, longName=name,
-                                             timeZoneId="US/Eastern", stockType="ETF"))
+                                             timeZoneId="US/Eastern", stockType="ETF", tradingHours=self._hours(), liquidHours=self._hours()))
             self._send(w, 52, "ContractDataEnd", reqId=q.reqId)
         elif mid == 20:
             self._bars(w, read("HistoricalDataRequest"))
@@ -132,22 +193,167 @@ class FakeGateway:
             if t:
                 t.cancel()
         elif mid == 3:
-            q = read("PlaceOrderRequest")
-            self.orders.append(q)
-            if q.contract.currency == "CAD" or q.contract.primaryExch == "TSE":
-                return self._error(w, q.orderId, 201, "Order rejected - reason: API orders for Canadian products are not allowed")
-            self._send(w, 5, "OpenOrder", orderId=q.orderId, contract=q.contract, order=self._own(q.order, w), orderState=dict(status="Submitted"))
-            self._send(w, 3, "OrderStatus", orderId=q.orderId, status="Submitted", filled="0", remaining=q.order.totalQuantity,
-                       avgFillPrice=0.0, permId=9000 + q.orderId, clientId=self.clients[w])
+            self._place(w, read("PlaceOrderRequest"))
+        elif mid == 4:
+            self._cancel(w, read("CancelOrderRequest").orderId)
 
-    def _own(self, order, w):
-        order.clientId = self.clients[w]
-        return order
+    # --- orders
+
+    def _top(self, client):
+        return max((k[1] for k in self.book if k[0] == client), default=0)
+
+    def _place(self, w, q):
+        me, o = self.clients[w], q.order
+        self.orders.append(q)
+        r = self.book.get((me, q.orderId))
+        if r and r.state not in (*WORKING, "Held"):
+            return self._error(w, q.orderId, 104, "Cannot modify a filled order.")
+        if not r and q.orderId <= self._top(me):
+            return self._error(w, q.orderId, 103, f"Duplicate order id: {q.orderId}")
+        if abs(o.lmtPrice * 100 - round(o.lmtPrice * 100)) > 1e-6 or o.lmtPrice <= 0:
+            return self._error(w, q.orderId, 110, "The price does not conform to the minimum price variation for this contract.")
+        o.clientId, o.orderId = me, q.orderId
+        if not r:
+            r = self.book[me, q.orderId] = Rec(me, q.contract, o, 9000 + 100 * me + q.orderId)
+        r.contract, r.order, o.permId = q.contract, o, r.perm
+        if not o.transmit:
+            return                                       # held in TWS: the real one says nothing either
+        why = ("API orders for Canadian products are not allowed" if q.contract.currency == "CAD" or q.contract.primaryExch == "TSE" else
+               "Your order is too large" if float(o.totalQuantity) * o.lmtPrice > TOO_LARGE else None)
+        r.state = "Inactive" if why else "PreSubmitted"
+        self._show(r)
+        if why:                                          # a rejection never arrives before a status
+            self._error(w, q.orderId, 201, f"Order rejected - reason:{why}")
+            self._show(r)
+        elif self.session == "open":
+            r.state = "Submitted"
+            self._show(r)
+        else:
+            self._error(w, q.orderId, 399, "Order Message:\nWarning: your order will not be placed at the exchange until 09:30:00 US/Eastern")
+            self._show(r)
+
+    def _cancel(self, w, oid):
+        r = self.book.get((self.clients[w], oid))
+        if r is None:
+            return self._error(w, oid, 10147, f"OrderId {oid} that needs to be cancelled is not found.")
+        if r.state not in (*WORKING, "Held"):
+            return self._error(w, oid, 10148, f"OrderId {oid} that needs to be cancelled cannot be cancelled, state: {r.state}.")
+        held, r.state = r.state == "Held", "Cancelled"
+        self._status(r, w)
+        self._error(w, oid, 202, "Order Canceled - reason:" + ("Order was discarded." if held else ""))
+        if held:
+            self._error(w, oid, 161, f"Cancel attempted when order is not in a cancellable state.  Order permId ={r.perm}")
+
+    def release(self, client, oid):
+        """What pressing Transmit in TWS does to a held order."""
+        r = self.book[client, oid]
+        r.state = "Submitted"
+        self._show(r)
+
+    def _to(self, r):
+        return next((w for w, c in self.clients.items() if c == r.client), None)
+
+    def _show(self, r, w=None):
+        w = w or self._to(r)
+        if w:
+            self._send(w, 5, "OpenOrder", orderId=r.order.orderId, contract=r.contract, order=r.order, orderState=dict(status=r.state))
+            self._status(r, w)
+
+    def _status(self, r, w):
+        self._send(w, 3, "OrderStatus", orderId=r.order.orderId, status=r.state, filled=f"{r.filled:g}", remaining=f"{float(r.order.totalQuantity) - r.filled:g}",
+                   avgFillPrice=r.cash / r.filled if r.filled else 0.0, permId=r.perm, clientId=r.client)
+
+    def _execution(self, w, r, x, fee, req=-1):
+        self._send(w, 11, "ExecutionDetails", reqId=req, contract=r.contract, execution=x)
+        self._send(w, 59, "CommissionAndFeesReport", execId=x["execId"], commissionAndFees=fee, currency="USD")
+
+    def _position(self, w, cid):
+        sym, (_, prim, *_) = next((k[0], v) for k, v in MASTER.items() if v[0] == cid)
+        n, cost = self.held[cid]
+        self._send(w, 61, "Position", account=self.account, contract=dict(conId=cid, symbol=sym, secType="STK", exchange=prim, currency="USD"),
+                   position=f"{n:g}", avgCost=cost)
+
+    def _profit(self, w):
+        p = self.cash + sum(n * sum(self.quote(c)[::2]) / 2 for c, (n, _) in self.held.items())
+        self._send(w, 94, "PnL", reqId=self.pnl[w], dailyPnL=p, unrealizedPnL=p, realizedPnL=0.0)
+
+    def quote(self, cid):
+        """Bid, its size, ask, its size: from the tape if this symbol is streaming, else a little off the last close."""
+        if cid in self.quotes:
+            return self.quotes[cid]
+        m = round(self.last(cid) * (1 + (cid % 7 - 3) / 1000), 2)
+        return round(m - .01, 2), 300, round(m + .01, 2), 300
+
+    def last(self, cid):
+        return self.price if cid == 756733 else 40.0 + cid % 97
+
+    async def _market(self):
+        """Fill what the quote allows, no more than its size at a time."""
+        beat = 0
+        while True:
+            await asyncio.sleep(.05)
+            beat += 1
+            for r in list(self.book.values()):
+                if self.fills and self.session == "open" and r.state == "Submitted":
+                    self._fill(r)
+            if beat % 20 == 0:
+                for w in list(self.pnl):
+                    self._profit(w)
+
+    def _fill(self, r):
+        cid, buy = r.contract.conId, r.order.action == "BUY"
+        bid, nb, ask, na = self.quote(cid)
+        px, size = (ask, na) if buy else (bid, nb)
+        if size <= 0 or (r.order.lmtPrice < px if buy else r.order.lmtPrice > px):
+            return
+        n = min(size, float(r.order.totalQuantity) - r.filled)
+        whole = Fees()
+        first = r.filled == 0
+        r.filled, r.cash = r.filled + n, r.cash + n * px
+        fee = float(whole.order(r.filled, px, not buy)) - r.fees             # the minimum falls on the first part, as at IBKR
+        r.fees += fee
+        s = n if buy else -n
+        old, cost = self.held.get(cid, (0.0, 0.0))
+        new = old + s
+        self.held[cid] = (new, cost if abs(new) < abs(old) else px if old * new <= 0 else (abs(old) * cost + n * px) / abs(new))
+        self.cash -= s * px + fee
+        x = dict(orderId=r.order.orderId, execId=f"0000e0d5.{len(self.done):08x}.01.01", time=dt.datetime.now(NY).strftime("%Y%m%d %H:%M:%S US/Eastern"),
+                 acctNumber=self.account, exchange="ARCA", side="BOT" if buy else "SLD", shares=f"{n:g}", price=px, permId=r.perm, clientId=r.client,
+                 cumQty=f"{r.filled:g}", avgPrice=r.cash / r.filled, orderRef=r.order.orderRef, lastLiquidity=2)
+        self.done.append((r, x, fee))
+        if r.filled >= float(r.order.totalQuantity):
+            r.state = "Filled"
+        w = self._to(r)
+        if w:
+            self._send(w, 11, "ExecutionDetails", reqId=-1, contract=r.contract, execution=x)
+            self._show(r)
+            self._send(w, 59, "CommissionAndFeesReport", execId=x["execId"], commissionAndFees=fee, currency="USD")
+        for v in self.watch:
+            self._position(v, cid)
+        for v in list(self.pnl) if first or r.state == "Filled" else ():
+            self._profit(v)
+
+    # --- prices
+
+    def _hours(self):
+        now = dt.datetime.now(NY).replace(second=0, microsecond=0)
+        h = lambda k: dt.timedelta(hours=k)
+        a, b = {"open": (now - h(1), now + h(2)), "before": (now + h(1), now + h(7)), "closed": (now + h(72), now + h(79))}[self.session]
+        f = "%Y%m%d:%H%M"
+        shut = [f"{now + h(24 * k):%Y%m%d}:CLOSED" for k in range(3)] if self.session == "closed" else []
+        return ";".join([*shut, f"{a:{f}}-{b:{f}}"])
+
+    @staticmethod
+    @functools.lru_cache(64)
+    def _path(cid, last):
+        """Thirty years of daily closes that end at `last`, the same however many are asked for."""
+        r = np.random.default_rng(cid).normal(.0003, .01, 252 * 30)
+        c = np.cumsum(r)
+        return last * np.exp(c - c[-1])
 
     def _bars(self, w, q):
         n = 252 * int(q.duration.split()[0])
-        g = np.random.default_rng(q.contract.conId)
-        c = 100 * np.exp(np.cumsum(g.normal(.0003, .01, n)))
+        c = self._path(q.contract.conId, self.last(q.contract.conId))[-n:]
         days = np.busday_offset(np.datetime64("today"), np.arange(-n, 0), roll="backward")
         bars = [dict(date=str(d).replace("-", ""), open=float(x), high=float(x * 1.01), low=float(x * .99), close=float(x),
                      volume="1000000", WAP=f"{x:.4f}", barCount=1000) for d, x in zip(days, c)]
@@ -169,7 +375,8 @@ class FakeGateway:
 
     async def _stream(self, w, q):
         """Replay a simulated session, as quotes or as trades, at `speed` times real time."""
-        tape = await asyncio.to_thread(sim.session, 23400, self.seed, None, self.price * 100)
+        cid = q.contract.conId
+        tape = await asyncio.to_thread(sim.session, 23400, self.seed, None, self.last(cid) * 100)
         start = getattr(self, "_t0", None) or time.time()
         self._t0 = start
         trades = q.tickType in ("AllLast", "Last")
@@ -188,13 +395,14 @@ class FakeGateway:
                     self._send(w, 99, "TickByTickData", reqId=q.reqId, tickType=3, historicalTickBidAsk=dict(
                         time=now, priceBid=tape.pb[j] / 100, priceAsk=tape.pa[j] / 100,
                         sizeBid=str(int(tape.qb[j] * LOT)), sizeAsk=str(int(tape.qa[j] * LOT))))
+                    self.quotes[cid] = (tape.pb[j] / 100, int(tape.qb[j] * LOT), tape.pa[j] / 100, int(tape.qa[j] * LOT))
             i = max(i, upto)
             await w.drain()
             await asyncio.sleep(0.02)
 
 
-async def _main(port, speed):
-    async with FakeGateway(port=port, speed=speed, account=STAND_IN) as g:
+async def _main(port, speed, session):
+    async with FakeGateway(port=port, speed=speed, account=STAND_IN, session=session) as g:
         print(f"fake IB Gateway on 127.0.0.1:{g.port}, account {g.account}, simulated prices", flush=True)
         await asyncio.Event().wait()
 
@@ -202,5 +410,6 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("--port", type=int, default=4002)
     p.add_argument("--speed", type=float, default=1.0)
+    p.add_argument("--session", choices=("open", "before", "closed"), default="open", help="whether its market is open")
     a = p.parse_args()
-    asyncio.run(_main(a.port, a.speed))
+    asyncio.run(_main(a.port, a.speed, a.session))
