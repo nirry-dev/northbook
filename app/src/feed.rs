@@ -244,19 +244,25 @@ impl World {
         let strike = options::pick((-40..=40).map(|k| (base + k as f64) * step), spot, with.away, call).unwrap_or(base * step);
         let lot = Lot { call, strike, days: with.days as f64, t, n: lots.abs().max(1.0).round() };
         let g = lot.worth(t, e.mid(), vol);
-        let paid = g.price + 0.5 * options::spread(self.src.symbol(), g.price, lot.inside(e.mid()));
+        let gap = options::spread(self.src.symbol(), g.price, lot.inside(e.mid()));
+        let paid = g.price + 0.5 * gap;
         let fee = options::fee(lot.n, paid);
+        let day = time::OffsetDateTime::now_utc().date() + time::Duration::days(with.days as i64);
+        let opt = Opt { expiry: format!("{}{:02}{:02}", day.year(), day.month() as u8, day.day()), strike, call };
+        if let Some(o) = self.orders.find(key) {
+            (o.buy, o.qty, o.limit, o.opt) = (true, lot.n, paid, Some(opt.clone()));
+        }
+        if self.orders.dear(key, paid, gap, g.delta) {
+            return;
+        }
         e.you.cash -= 100.0 * lot.n * paid;
         e.you.fees += fee;
         e.you.opts.push(lot);
         e.you.mark(t, e.mid(), vol);
-        let day = time::OffsetDateTime::now_utc().date() + time::Duration::days(with.days as i64);
-        let opt = Opt { expiry: format!("{}{:02}{:02}", day.year(), day.month() as u8, day.day()), strike, call };
         e.say("You", format!("Bought {} {} at {} (model price)", fmt::num(lot.n, 0), options::label(&opt), fmt::usd(paid, 2)));
         if let Some(o) = self.orders.find(key) {
-            (o.buy, o.qty, o.limit, o.filled, o.paid, o.fees) = (true, lot.n, paid, lot.n, lot.n * paid, fee);
+            (o.filled, o.paid, o.fees) = (lot.n, lot.n * paid, fee);
             o.note = format!("Model price, for {} a year of movement. Moves {}¢ per dollar", fmt::pct(vol, 0), fmt::num(100.0 * g.delta.abs(), 0));
-            o.opt = Some(opt);
         }
     }
 

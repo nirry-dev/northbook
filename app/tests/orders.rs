@@ -555,6 +555,43 @@ fn an_alert_trades_options_in_practice() {
 }
 
 #[test]
+fn practice_options_have_to_cover_their_costs_too() {
+    let mut w = World::new(3, Maker::default(), vec![]);
+    (w.orders.route, w.orders.with.options) = (Route::Practice, true);
+    w.warm_up();
+    w.eng.set_rules(rule(Act::Follow, 2.0));
+    w.run_for(30.0);
+    let q = w.orders.list.last().unwrap().clone();
+    assert!(q.state == State::Skipped && q.qty == 2.0 && q.opt.is_some() && q.note.starts_with("The forecast is worth"), "{q:?}");
+    assert!(w.eng.you.opts.is_empty() && w.eng.you.cash == 0.0 && w.eng.you.fees == 0.0);
+    w.orders.limits.worth = false;
+    w.eng.set_rules(vec![]);
+    w.eng.set_rules(rule(Act::Follow, 2.0));
+    w.run_for(30.0);
+    assert!(w.orders.list.last().unwrap().state == State::Practised && w.eng.you.opts.len() == 1);
+}
+
+#[test]
+fn a_long_list_never_forgets_an_order_that_counts() {
+    let (mut o, rx) = paper(Route::Send, None);
+    let k = o.act(&signal(10.0));
+    working(&mut o, &k);
+    o.route = Route::Tell;
+    for _ in 0..1_500 {
+        o.act(&signal(10.0));
+    }
+    assert!(o.list.len() <= 600 && o.find(&k).is_some() && o.sent_today() == 1, "{} left", o.list.len());
+    // The same after a restart, which keeps fewer.
+    let f = temp("long");
+    std::fs::write(&f, o.list.iter().map(|q| serde_json::to_string(q).unwrap() + "\n").collect::<String>()).unwrap();
+    let mut back = Orders::new(Route::Tell, Limits::default(), Some(f));
+    assert_eq!((back.list.len(), back.sent_today(), state(&mut back, &k).0), (300, 1, State::Unknown));
+    sent(&rx);
+    o.stop("You stopped everything");
+    assert_eq!(sent(&rx), [Cmd::Cancel(k)], "the stop button still reaches it");
+}
+
+#[test]
 fn option_prices_agree_with_the_textbook() {
     // SciPy's normal distribution gives the same price; then put-call parity, and slopes against differences.
     let (s, k, t, v) = (49.0, 50.0, 0.3846, 0.20);

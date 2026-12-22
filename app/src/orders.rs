@@ -6,7 +6,7 @@ use crate::fmt;
 use crate::options;
 use crate::rules::{Fees, MAX_NOTIONAL, Ticket};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::mpsc::Sender;
@@ -364,16 +364,18 @@ pub fn round_trip(bid: f64, ask: f64, shares: f64) -> f64 {
 impl Orders {
     /// `file` keeps a line for every change, so nothing sent is forgotten when the app closes.
     pub fn new(route: Route, limits: Limits, file: Option<PathBuf>) -> Orders {
-        let mut list: Vec<Order> = vec![];
+        let (mut list, mut place): (Vec<Order>, HashMap<String, usize>) = Default::default();
         if let Some(t) = file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()) {
             for o in t.lines().filter_map(|l| serde_json::from_str::<Order>(l).ok()) {
-                match list.iter_mut().rev().find(|q| q.key == o.key) {
-                    Some(q) => *q = o,
-                    None => list.push(o),
+                match place.get(&o.key) {
+                    Some(&n) => list[n] = o,
+                    None => {
+                        place.insert(o.key.clone(), list.len());
+                        list.push(o);
+                    }
                 }
             }
         }
-        list.drain(..list.len().saturating_sub(300));
         for o in &mut list {
             if o.state == State::Held && day(o.sent) == day(now()) {
                 // IBKR never lists these, so asking it later would say nothing.
@@ -389,7 +391,20 @@ impl Orders {
         // Sending without asking is switched on by hand each time the app opens.
         let route = if route == Route::Send { Route::Ask } else { route };
         let run = format!("{:x}", now() & 0xffffff);
-        Orders { route, with: With::default(), limits: limits.tidy(), list, paper: Paper::Off, held: BTreeMap::new(), positions_in: false, moved: BTreeMap::new(), pnl: None, send: None, wish: None, alarm: None, file, exits: vec![], run, made: 0 }
+        let mut o = Orders { route, with: With::default(), limits: limits.tidy(), list, paper: Paper::Off, held: BTreeMap::new(), positions_in: false, moved: BTreeMap::new(), pnl: None, send: None, wish: None, alarm: None, file, exits: vec![], run, made: 0 };
+        o.trim(300);
+        o
+    }
+
+    /// Forget the oldest entries, but none that is waiting, that IBKR may still act on, or that counts as sent today.
+    fn trim(&mut self, keep: usize) {
+        let (today, mut extra) = (day(now()), self.list.len().saturating_sub(keep));
+        self.list.retain(|o| {
+            let needed = o.state.open() || matches!(o.state, State::Waiting | State::Pricing) || (o.sent > 0 && day(o.sent) == today);
+            let go = extra > 0 && !needed;
+            extra -= usize::from(go);
+            !go
+        });
     }
 
     pub fn find(&mut self, key: &str) -> Option<&mut Order> {
@@ -433,7 +448,7 @@ impl Orders {
         let key = o.key.clone();
         self.list.push(o);
         if self.list.len() > 600 {
-            self.list.drain(..100);
+            self.trim(500);
         }
         key
     }
@@ -612,6 +627,18 @@ impl Orders {
         self.wish(&k, s, true);
         self.quote(&k);
         k
+    }
+
+    /// Skip an option if the forecast behind it is worth less than getting in and out. `gap` is its ask less its bid, and
+    /// `delta` how much it moves for a dollar in the stock. True when it was skipped.
+    pub fn dear(&mut self, key: &str, price: f64, gap: f64, delta: f64) -> bool {
+        let Some((n, edge)) = self.find(key).and_then(|q| Some((q.qty, q.edge?))) else { return false };
+        let (gain, cost) = (edge * delta.abs(), gap + 2.0 * options::fee(n, price) / (100.0 * n));
+        let dear = self.limits.worth && gain < cost;
+        if dear {
+            self.set(key, State::Skipped, format!("The forecast is worth {}¢ a share to this option. Getting in and out costs {}¢", fmt::num(100.0 * gain, 1), fmt::num(100.0 * cost, 1)));
+        }
+        dear
     }
 
     fn quote(&mut self, k: &str) {

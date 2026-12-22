@@ -526,18 +526,16 @@ fn price(l: &mut Link, world: &Mutex<World>, key: &str) {
         _ if o.find(key).is_none_or(|q| q.state != State::Pricing) => {}
         Err(e) => o.set(key, State::Refused, e),
         Ok(p) => {
-            let worth = o.limits.worth;
             let q = o.find(key).unwrap();
             (q.opt, q.limit, q.state, q.note) = (Some(p.opt), p.limit, State::Waiting, p.note);
             let q = q.clone();
             o.save(&q);
             let ask_first = o.route_of(&q) <= Route::Ask;
-            let gain = q.edge.map(|e| e * p.delta.unwrap_or(0.5));
-            let cost = p.gap + 2.0 * options::fee(q.qty, p.limit) / (100.0 * q.qty);
-            match gain {
-                Some(g) if worth && g < cost => o.set(key, State::Skipped, format!("The forecast is worth {}¢ a share to this option. Getting in and out costs {}¢", num(100.0 * g, 1), num(100.0 * cost, 1))),
-                _ if p.late && !ask_first => o.set(key, State::Refused, "The option's quote is 15 minutes old. Live option quotes need the OPRA subscription"),
-                _ => o.route_on(key),
+            if o.dear(key, p.limit, p.gap, p.delta.unwrap_or(0.5)) {
+            } else if p.late && !ask_first {
+                o.set(key, State::Refused, "The option's quote is 15 minutes old. Live option quotes need the OPRA subscription");
+            } else {
+                o.route_on(key);
             }
         }
     }
