@@ -241,6 +241,9 @@ pub enum Metric {
     Price,
 }
 
+/// What an alert waits for when its value comes from the models.
+pub const MODELS: &str = "the models";
+
 impl Metric {
     pub const ALL: [Metric; 8] = [Metric::Stress, Metric::Shortfall, Metric::Position, Metric::MakerPnl, Metric::YourPnl, Metric::Forecast, Metric::Spread, Metric::Price];
     pub fn name(self) -> &'static str {
@@ -424,6 +427,16 @@ struct Second {
     px: f64,
 }
 
+/// Where an alert stands.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Arm {
+    Ready,
+    /// Its value went past the limit while it could do nothing. It fires once it can, if the value is still there.
+    Owed,
+    /// It fired, or was past its limit when it was ticked. It is ready again once its value is back inside, from this second on.
+    Spent(usize),
+}
+
 pub struct Engine {
     pub book: Option<Book>,
     pub now: usize,
@@ -470,7 +483,13 @@ pub struct Engine {
     pub quotes: Quotes,
     pub rules: Vec<Rule>,
     /// When each rule was last past its limit; none if it is ready to fire.
-    tripped: Vec<Option<usize>>,
+    arms: Vec<Arm>,
+    /// Alerts that went past their limit and have to wait, in words.
+    pub owed: Vec<String>,
+    /// The paper account's profit today, when that is the one that counts, and none in it while IBKR has not sent it.
+    pub account: Option<Option<f64>>,
+    /// What closing a position has to wait for.
+    pub barred: Option<&'static str>,
     alerts: u64,
     /// Prices come as fast as the market makes them, so the models take half an hour to get ready.
     pub live: bool,
@@ -490,7 +509,7 @@ impl Engine {
             fee_sell: fs, maker, mine: Shadow::new(fs), base: Shadow::new(fs), you: Account::default(), level: None, hawkes: None, hawkes_fit: (1.0, 0), garch: None, hmm: None,
             x: 0.0, p: 0.0, bars: vec![], sig: vec![], rv: vec![], reg: vec![], var: 0.0, state: [1.0, 0.0, 0.0], k: 1.5, w: [0.0; 4], fr2: 0.0, typical: 15.0,
             edge: Edge::sceptic(), raw: Edge::sceptic(), marked: 0, ew: 0.0, cap: 9.0, tail: None, sale: None, kyle: Slope::default(), kyle_xy: Default::default(),
-            ofi: Slope::default(), ofi_next: Slope::default(), ofi_xy: Default::default(), quotes: Quotes::default(), tripped: vec![None; rules.len()], rules, alerts: 0, live: false,
+            ofi: Slope::default(), ofi_next: Slope::default(), ofi_xy: Default::default(), quotes: Quotes::default(), arms: vec![Arm::Ready; rules.len()], owed: vec![], account: None, barred: None, rules, alerts: 0, live: false,
             pause: false, fired: vec![], log: VecDeque::new(), signed: 0, rng: Mt::new(1),
         }
     }
@@ -508,18 +527,18 @@ impl Engine {
 
     /// Replace every alert. Each can fire as soon as its limit is passed.
     pub fn set_rules(&mut self, rules: Vec<Rule>) {
-        self.tripped = vec![None; rules.len()];
+        self.arms = vec![Arm::Ready; rules.len()];
         self.rules = rules;
     }
 
     pub fn add_rule(&mut self, r: Rule) {
         self.rules.push(r);
-        self.tripped.push(None);
+        self.arms.push(Arm::Ready);
     }
 
     pub fn remove_rule(&mut self, i: usize) {
         self.rules.remove(i);
-        self.tripped.remove(i);
+        self.arms.remove(i);
     }
 
     /// Edit one alert and leave the others as they are. One that trades is switched off by any change but its own
@@ -531,28 +550,54 @@ impl Engine {
             let ticked = r == Rule { on: true, ..old } && !old.on;
             self.rules[i].on = ticked;
             if ticked {
-                self.tripped[i] = self.awake(&r).then(|| self.now.saturating_sub(60));
+                self.arms[i] = self.fresh(&r);
             }
         } else if r.metric != old.metric || r.above != old.above {
-            self.tripped[i] = None;
+            self.arms[i] = Arm::Ready;
+        }
+    }
+
+    fn fresh(&self, r: &Rule) -> Arm {
+        if self.known(r) && self.past(r) { Arm::Spent(self.now) } else { Arm::Ready }
+    }
+
+    /// Whose profit "your profit" is: the paper account's today, or the practice account's. An alert that is past its limit
+    /// only because this changed has not been crossed.
+    pub fn whose(&mut self, account: Option<Option<f64>>) {
+        let other = account.is_some() != self.account.is_some();
+        self.account = account;
+        for i in (0..self.rules.len()).filter(|_| other) {
+            if self.rules[i].metric == Metric::YourPnl {
+                self.arms[i] = self.fresh(&self.rules[i]);
+            }
         }
     }
 
     /// Whether an alert has to see its value back inside the limit before it can fire.
     pub fn spent(&self, i: usize) -> bool {
-        self.tripped[i].is_some()
+        matches!(self.arms[i], Arm::Spent(_))
     }
 
     /// Prices of the same stock go on after a break, so alerts that had fired stay spent.
     pub fn resume(&mut self, old: &Engine) {
-        self.tripped = old.tripped.iter().map(|t| t.map(|_| 0)).collect();
+        self.arms = old.arms.iter().map(|a| if let Arm::Spent(_) = a { Arm::Spent(60) } else { *a }).collect();
+        self.account = old.account;
     }
 
-    /// Whether an alert can be judged. Live prices, their spread and your own profit are known from the first quote on.
+    /// Whether an alert's value is known. Live prices, their spread and your own profit are from the first quote on.
     /// Everything else, and any trade on the forecast, needs the models. The simulator and recorded days race through
     /// their first half hour, and nothing fires in it.
-    pub fn awake(&self, r: &Rule) -> bool {
-        self.ready() || self.live && self.book.is_some() && r.act != Act::Follow && matches!(r.metric, Metric::Price | Metric::Spread | Metric::YourPnl)
+    pub fn known(&self, r: &Rule) -> bool {
+        (r.metric != Metric::YourPnl || self.account != Some(None))
+            && (self.ready() || self.live && self.book.is_some() && r.act != Act::Follow && matches!(r.metric, Metric::Price | Metric::Spread | Metric::YourPnl))
+    }
+
+    /// What an alert has to wait for before it can fire, or none.
+    pub fn waits(&self, r: &Rule) -> Option<&'static str> {
+        if !self.known(r) {
+            return Some(if r.metric == Metric::YourPnl && self.account == Some(None) { "the paper account" } else { MODELS });
+        }
+        self.barred.filter(|_| r.act == Act::Close)
     }
 
     pub fn ready(&self) -> bool {
@@ -907,11 +952,16 @@ impl Engine {
             Metric::Shortfall => self.tail.as_ref().map_or(0.0, |t| t.es),
             Metric::Position => 100.0 * self.mine.q.abs(),
             Metric::MakerPnl => self.mine.net(mid),
-            Metric::YourPnl => self.you.net(mid),
+            Metric::YourPnl => self.account.map_or_else(|| self.you.net(mid), |p| p.unwrap_or(0.0)),
             Metric::Forecast => self.quotes.alpha.abs(),
             Metric::Spread => self.book.map_or(0.0, |b| b.pa - b.pb),
             Metric::Price => mid / 100.0,
         }
+    }
+
+    fn past(&self, r: &Rule) -> bool {
+        let v = self.metric(r.metric);
+        if r.above { v > r.level } else { v < r.level }
     }
 
     /// Fire each rule once when it becomes true. It re-arms after a minute back inside its limit, so a
@@ -919,18 +969,24 @@ impl Engine {
     fn watch(&mut self) {
         for i in 0..self.rules.len() {
             let r = self.rules[i];
-            if !self.awake(&r) {
+            if !self.known(&r) {
                 continue;
             }
-            let v = self.metric(r.metric);
-            let hit = r.on && if r.above { v > r.level } else { v < r.level };
-            if hit && self.tripped[i].is_none() {
-                self.alerts += 1;
+            let hit = r.on && self.past(&r);
+            if hit && !self.spent(i) {
                 let (a, b, step) = r.metric.unit();
                 let dp = if step >= 1.0 { 0 } else if step >= 0.1 { 1 } else { 2 };
                 let val = |v: f64| format!("{}{a}{}{b}", if v < 0.0 { "−" } else { "" }, crate::fmt::num(v.abs(), dp));
+                let text = format!("{} is {}, {} your {} limit", r.metric.name(), val(self.metric(r.metric)), if r.above { "above" } else { "below" }, val(r.level));
+                if self.waits(&r).is_some() {
+                    if self.arms[i] == Arm::Ready {
+                        self.owed.push(text);
+                    }
+                    self.arms[i] = Arm::Owed;
+                    continue;
+                }
+                self.alerts += 1;
                 let done = match r.act {
-                    Act::Tell => "",
                     Act::StopQuoting => {
                         self.maker.on = false;
                         ". Quoting stopped"
@@ -941,17 +997,16 @@ impl Engine {
                     }
                     _ => "",
                 };
-                let text = format!("{} is {}, {} your {} limit{done}", r.metric.name(), val(v), if r.above { "above" } else { "below" }, val(r.level));
                 if r.act.trades() {
                     self.fired.push(Fired { act: r.act, lots: r.lots, why: text.clone() });
                 }
-                self.note("Alert", text, Some(self.alerts));
+                self.note("Alert", text + done, Some(self.alerts));
             }
-            if hit {
-                self.tripped[i] = Some(self.now);
-            } else if self.tripped[i].is_some_and(|t| self.now - t >= 60) {
-                self.tripped[i] = None;
-            }
+            self.arms[i] = match self.arms[i] {
+                _ if hit => Arm::Spent(self.now + 60),
+                Arm::Spent(t) if self.now < t => Arm::Spent(t),
+                _ => Arm::Ready,
+            };
         }
     }
 }

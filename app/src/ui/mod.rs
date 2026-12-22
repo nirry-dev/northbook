@@ -261,12 +261,12 @@ impl App {
         let strip = |id: &str, ui: &mut Ui, fill: Color32, f: &mut dyn FnMut(&mut Ui)| {
             Panel::top(id.to_owned()).resizable(false).show_separator_line(false).frame(Frame::new().fill(fill).inner_margin(Margin::symmetric(22, 8))).show(ui, |ui| ui.horizontal(|ui| f(ui)));
         };
-        if let Some(a) = o.alarm.clone() {
+        if let Some(a) = o.alarm() {
             strip("alarm", ui, BANNER, &mut |ui| {
                 ui.label(RichText::new("Orders").font(strong(14.5)));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui.button("Dismiss").clicked() {
-                        o.alarm = None;
+                        o.alarms.clear();
                     }
                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.add(Label::new(&a).truncate()));
                 });
@@ -291,10 +291,10 @@ impl App {
         }
     }
 
-    /// Orders outlive this window, so ask before leaving them behind.
+    /// Orders outlive this window, and a position on its way out needs it, so ask before leaving either behind.
     fn leave(&mut self, ctx: &Context, w: &mut World) {
-        let n = w.orders.open();
-        if ctx.input(|i| i.viewport().close_requested()) && n > 0 && !self.left {
+        let (n, out) = (w.orders.open(), w.orders.closing().join(" and "));
+        if ctx.input(|i| i.viewport().close_requested()) && (n > 0 || !out.is_empty()) && !self.left {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.leaving = true;
         }
@@ -303,16 +303,21 @@ impl App {
         }
         let m = Modal::new(Id::unique("leave")).show(ctx, |ui| {
             ui.set_width(400.0);
-            ui.label(head(if n == 1 { "One order is still open".into() } else { format!("{n} orders are still open") }, 20.0));
+            ui.label(head(match n { 0 => format!("{out} is still being sold"), 1 => "One order is still open".into(), n => format!("{n} orders are still open") }, 20.0));
             ui.add_space(4.0);
-            ui.label(dim("They stay open in the paper account after Northbook closes, and it checks on them the next time you connect."));
+            if n > 0 {
+                ui.label(dim("They stay open in the paper account after Northbook closes, and it checks on them the next time you connect."));
+            }
+            if !out.is_empty() {
+                ui.label(dim(format!("Northbook can't go on selling {out} once it is closed.")));
+            }
             ui.add_space(10.0);
             ui.horizontal(|ui| {
-                if primary(ui, "Cancel them first").clicked() {
+                if n > 0 && primary(ui, "Cancel them first").clicked() {
                     w.orders.stop("Cancelling your open orders. Close the window again once they are gone");
                     self.leaving = false;
                 }
-                if ui.button("Leave them open").clicked() {
+                if ui.button(if n > 0 { "Leave them open" } else { "Close anyway" }).clicked() {
                     (self.left, self.leaving) = (true, false);
                     ctx.send_viewport_cmd(ViewportCommand::Close);
                 }

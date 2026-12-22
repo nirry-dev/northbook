@@ -2,8 +2,8 @@
 
 use super::theme::*;
 use super::orders::amount;
-use crate::engine::{Act, Metric, Rule};
-use crate::feed::World;
+use crate::engine::{Act, MODELS, Metric, Rule};
+use crate::feed::{Link, World};
 use crate::fmt::*;
 use eframe::egui::*;
 
@@ -30,8 +30,16 @@ pub fn show(ui: &mut Ui, w: &mut World, s: &mut Alerts) {
         wide(ui, |ui| {
             let on = w.eng.rules.iter().filter(|r| r.on).count();
             // The simulator and recorded days race through the half hour that the models need. Live prices can't.
-            let late = if w.src.live() { w.eng.rules.iter().filter(|r| r.on && !w.eng.awake(r)).count() } else { 0 };
-            ui.label(head(match on - late { 0 if late > 0 => "No alert is watching the market yet.".to_string(), 0 => "No alerts are on.".into(), 1 => "One alert is watching the market.".into(), n => format!("{n} alerts are watching the market.") }, 22.0));
+            let waits: Vec<_> = w.eng.rules.iter().filter(|r| r.on && w.src.live()).filter_map(|r| w.eng.waits(r)).collect();
+            let late = waits.iter().filter(|x| **x == MODELS).count();
+            ui.label(head(match on - waits.len() {
+                // After a lost connection the last prices stay on the screen.
+                _ if on > 0 && w.src.live() && w.link != Link::Live => "No alert is watching the market. Its prices have stopped.".to_string(),
+                0 if !waits.is_empty() => "No alert is watching the market yet.".into(),
+                0 => "No alerts are on.".into(),
+                1 => "One alert is watching the market.".into(),
+                n => format!("{n} alerts are watching the market."),
+            }, 22.0));
             ui.label(dim("Each one fires once when its limit is crossed. It can fire again after the value has been back inside for a minute."));
             if late > 0 {
                 ui.label(format!("{} until the models have seen half an hour of prices, {} from now.", if late == 1 { "One alert waits".into() } else { format!("{late} alerts wait") }, match w.minutes() { 1 => "a minute".into(), n => format!("about {n} minutes") }));
@@ -55,7 +63,7 @@ fn rules(ui: &mut Ui, w: &mut World) {
         ui.push_id(i, |ui| {
             let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::hover());
             ui.painter().rect_filled(row, 6.0, PANEL);
-            let (now, known) = (w.eng.metric(r.metric), w.eng.awake(&was));
+            let (now, known) = (w.eng.metric(r.metric), w.eng.known(&was));
             ui.scope_builder(UiBuilder::new().max_rect(row.shrink2(vec2(14.0, 5.0))).layout(Layout::left_to_right(Align::Center)), |ui| {
                 ui.checkbox(&mut r.on, "When").on_hover_text("Turn this alert on or off");
                 let old = r.metric;
@@ -65,7 +73,7 @@ fn rules(ui: &mut Ui, w: &mut World) {
                     }
                 });
                 if r.metric != old {
-                    r.level = if w.eng.awake(r) { (w.eng.metric(r.metric) / r.metric.unit().2).round() * r.metric.unit().2 } else { 0.0 };
+                    r.level = if w.eng.known(r) { (w.eng.metric(r.metric) / r.metric.unit().2).round() * r.metric.unit().2 } else { 0.0 };
                 }
                 choose(ui, &mut r.above, &[(true, "goes above"), (false, "falls below")]);
                 let m = r.metric;
@@ -92,17 +100,20 @@ fn rules(ui: &mut Ui, w: &mut World) {
                     if ui.button("Remove").clicked() {
                         drop = Some(i);
                     }
-                    if !known && r.on && w.src.live() {
-                        ui.add(Label::new(dim("Waits for the models")).truncate());
-                    } else if known {
+                    let waits = w.eng.waits(&was).filter(|_| was.on && w.src.live()).map(|x| format!("Waits for {x}"));
+                    if known {
                         let hit = r.on && if r.above { now > r.level } else { now < r.level };
-                        let more = match (hit, r.act.trades()) {
-                            (true, true) if w.eng.spent(i) => ", past the limit. It waits for the next time",
-                            (true, _) => ", past the limit",
-                            (false, true) if !r.on => ". Off until you tick it",
-                            _ => "",
+                        let whose = if r.metric == Metric::YourPnl && w.eng.account.is_some() { " in the paper account" } else { "" };
+                        let more = match (&waits, hit, r.act.trades()) {
+                            (Some(x), _, _) => format!("{}. {x}", if hit { ", past the limit" } else { "" }),
+                            (_, true, true) if w.eng.spent(i) => ", past the limit. It waits for the next time".into(),
+                            (_, true, _) => ", past the limit".into(),
+                            (_, false, true) if !r.on => ". Off until you tick it".into(),
+                            _ => String::new(),
                         };
-                        ui.add(Label::new(RichText::new(format!("Now {}{more}", value(r.metric, now))).color(if hit { INK } else { DIM })).truncate());
+                        ui.add(Label::new(RichText::new(format!("Now {}{whose}{more}", value(r.metric, now))).color(if hit { INK } else { DIM })).truncate());
+                    } else if let Some(x) = waits {
+                        ui.add(Label::new(dim(x)).truncate());
                     }
                 });
             });

@@ -4,13 +4,14 @@
 //! `Orders::release` has checked and written to disk, one limit order each, good for the day. It never sends
 //! one twice: after a lost connection it asks IBKR what happened and records the answer.
 //!
-//! Two threads share the connection. One looks contracts up, quotes options and sends orders, which can take
-//! seconds. The other listens, asks and cancels, and never waits for an answer, so a stop goes out at once.
+//! Three threads share the connection. Two look contracts up, quote options and send orders, which can take
+//! seconds: one for orders that get out of a position, so nothing else holds them up, and one for the rest. The third
+//! listens, asks and cancels, and never waits for an answer, so a stop goes out at once.
 
 use crate::feed::{World, dial, take};
 use crate::fmt::{num, pct, usd};
 use crate::options;
-use crate::orders::{Cmd, Held, News, Opt, Order, Orders, Paper, Route, SLOW, State, now, what};
+use crate::orders::{Cmd, Held, News, Opt, Order, Orders, Paper, Route, SLOW, State, Until, now, what};
 use crate::rules::VENUES;
 use ibapi::accounts::{PnL, Position, PositionUpdate};
 use ibapi::client::blocking::{Client, Subscription};
@@ -52,11 +53,15 @@ pub fn connect(world: Arc<Mutex<World>>, port: u16, wake: impl Fn() + Send + Syn
             if let Err(e) = run(&world, port, mine, &rx, &wake) {
                 // A newer connection has told this one to stop.
                 if !rx.try_iter().any(|c| c == Cmd::Stop) {
-                    let o = &mut take(&world).orders;
+                    let w = &mut take(&world);
+                    let needed = matches!(w.orders.paper, Paper::Live { .. }) && w.trades();
+                    let o = &mut w.orders;
                     o.lost();
                     o.paper = Paper::Failed(e.clone());
-                    if o.open() > 0 {
-                        o.warn(&e);
+                    if needed {
+                        o.warn(format!("{e}. Your alerts can't trade until you connect again"), Until::Back);
+                    } else if o.open() > 0 {
+                        o.warn(e, Until::Back);
                     }
                 }
             }
@@ -96,6 +101,7 @@ pub fn session(list: &[TradingSession], at: PrimitiveDateTime) -> (bool, Option<
     (false, next.map(|n| n.date()))
 }
 
+#[derive(Clone)]
 struct Listing {
     contract: Contract,
     tick: f64,
@@ -105,24 +111,25 @@ struct Listing {
 struct Link<'a> {
     client: &'a Client,
     account: String,
-    known: HashMap<String, Listing>,
+    known: &'a Mutex<HashMap<String, Listing>>,
 }
 
 impl Link<'_> {
-    fn look(&mut self, key: String, ask: &Contract) -> Result<&Listing, String> {
-        if !self.known.contains_key(&key) {
+    fn look(&self, key: String, ask: &Contract) -> Result<Listing, String> {
+        let known = || self.known.lock().unwrap();
+        if !known().contains_key(&key) {
             let d = self.client.contract_details(ask).subscribe().and_then(|s| s.collect_to_end_within(LOOKUP)).map_err(|e| if matches!(e, ibapi::Error::Timeout) { SLOW.into() } else { format!("IBKR could not look up {key}: {e}") })?;
             let d = d.into_iter().next().ok_or_else(|| format!("IBKR has no {key} in US dollars"))?;
             if !["US/Eastern", "EST", "EST5EDT", "America/New_York"].contains(&d.time_zone_id.as_str()) {
                 return Err(format!("{key} trades in the {} time zone. Northbook follows US markets only", d.time_zone_id));
             }
             let hours = d.liquid_sessions().map_err(|e| format!("IBKR's trading hours for {key} make no sense: {e}"))?;
-            self.known.insert(key.clone(), Listing { contract: d.contract, tick: if d.min_tick > 0.0 { d.min_tick } else { 0.01 }, hours });
+            known().insert(key.clone(), Listing { contract: d.contract, tick: if d.min_tick > 0.0 { d.min_tick } else { 0.01 }, hours });
         }
-        Ok(&self.known[&key])
+        Ok(known()[&key].clone())
     }
 
-    fn stock(&mut self, symbol: &str) -> Result<&Listing, String> {
+    fn stock(&self, symbol: &str) -> Result<Listing, String> {
         let l = self.look(symbol.into(), &Contract::stock(symbol).on_exchange("SMART").in_currency("USD").build())?;
         let home = l.contract.primary_exchange.to_string();
         if !VENUES.iter().any(|v| !v.2 && v.1 == home) {
@@ -131,13 +138,13 @@ impl Link<'_> {
         Ok(l)
     }
 
-    fn option(&mut self, symbol: &str, o: &Opt) -> Result<&Listing, String> {
+    fn option(&self, symbol: &str, o: &Opt) -> Result<Listing, String> {
         let day: ExpirationDate = o.expiry.parse().map_err(|_| format!("{} is not an expiry date", o.expiry))?;
         self.look(what(symbol, Some(o)), &Contract::option(symbol, day, o.strike, if o.call { OptionRight::Call } else { OptionRight::Put }))
     }
 
     /// The listed option closest to what the user asked for.
-    fn choose(&mut self, symbol: &str, spot: f64, call: bool, days: u32, away: f64) -> Result<Opt, String> {
+    fn choose(&self, symbol: &str, spot: f64, call: bool, days: u32, away: f64) -> Result<Opt, String> {
         let id = self.stock(symbol)?.contract.contract_id;
         let all = self.client.option_chain(symbol, SecurityType::Stock, id).subscribe().and_then(|s| s.collect_to_end_within(LOOKUP)).map_err(|e| format!("IBKR sent no option list for {symbol}: {e}"))?;
         let c = all.iter().find(|c| c.exchange == "SMART" && c.trading_class == symbol && c.multiplier == "100").or_else(|| all.iter().find(|c| c.multiplier == "100")).ok_or_else(|| format!("{symbol} has no listed options"))?;
@@ -180,22 +187,25 @@ fn run(world: &Mutex<World>, port: u16, tx: Sender<Cmd>, rx: &Receiver<Cmd>, wak
     if !accounts.iter().all(|a| a.starts_with("DU") || a.starts_with("DF")) {
         return Err("This is not a paper account. Northbook only sends orders to paper accounts".into());
     }
-    let client = &client;
+    let (client, known) = (&client, &Mutex::new(HashMap::new()));
     std::thread::scope(|s| {
-        let (work, jobs) = channel();
-        let mut link = Link { client, account: account.clone(), known: HashMap::new() };
-        s.spawn(move || {
-            for c in jobs {
-                match c {
-                    Cmd::Price(k) => price(&mut link, world, &k),
-                    Cmd::Place { key, hold } => place(&mut link, world, &key, hold),
-                    _ => {}
+        let work = [(); 2].map(|_| {
+            let (work, jobs) = channel();
+            let link = Link { client, account: account.clone(), known };
+            s.spawn(move || {
+                for c in jobs {
+                    match c {
+                        Cmd::Price(k) => price(&link, world, &k),
+                        Cmd::Place { key, hold } => place(&link, world, &key, hold),
+                        _ => {}
+                    }
+                    wake();
                 }
-                wake();
-            }
+            });
+            work
         });
         let r = listen(client, world, account, tx, rx, &work, wake);
-        // The other thread may be waiting for an answer that will not come any more.
+        // The others may be waiting for an answer that will not come any more.
         client.disconnect();
         drop(work);
         r
@@ -259,8 +269,9 @@ impl Patience {
     }
 }
 
-/// Hear what IBKR says about orders, positions and profit, pass new orders on to `work`, and cancel.
-fn listen(client: &Client, world: &Mutex<World>, account: String, tx: Sender<Cmd>, rx: &Receiver<Cmd>, work: &Sender<Cmd>, wake: &dyn Fn()) -> Result<(), String> {
+/// Hear what IBKR says about orders, positions and profit, and cancel. New orders are passed on to `work`: those that get out
+/// of a position to its second thread, the others to its first.
+fn listen(client: &Client, world: &Mutex<World>, account: String, tx: Sender<Cmd>, rx: &Receiver<Cmd>, work: &[Sender<Cmd>; 2], wake: &dyn Fn()) -> Result<(), String> {
     let stand_in = account == "DUSTANDIN";
     // Listen before asking, so nothing falls between the two.
     let updates = client.order_update_stream().map_err(|e| format!("IBKR would not answer: {e}"))?;
@@ -283,7 +294,9 @@ fn listen(client: &Client, world: &Mutex<World>, account: String, tx: Sender<Cmd
         let link = client.link_state();
         let is = (matches!(link.tws, TwsLink::Lost { .. }), link.epoch);
         if state != Some(is) {
-            take(world).orders.link(is.0);
+            let w = &mut take(world);
+            let needed = w.trades();
+            w.orders.link(is.0, needed);
             (state, up, known, due, pnl, check, list) = (Some(is), at, false, Some(at), None, None, None);
             got = true;
         }
@@ -298,7 +311,10 @@ fn listen(client: &Client, world: &Mutex<World>, account: String, tx: Sender<Cmd
                         q.asked = 0;
                     }
                 }
-                Ok(c) => { let _ = work.send(c); }
+                Ok(c) => {
+                    let out = matches!(&c, Cmd::Price(k) | Cmd::Place { key: k, .. } if take(world).orders.find(k).is_some_and(|q| q.closing));
+                    let _ = work[usize::from(out)].send(c);
+                }
                 Err(TryRecvError::Empty) => break,
             }
             got = true;
@@ -494,6 +510,9 @@ fn told(o: &mut Orders, n: &Notice, sure: bool) {
     match n.code {
         202 | 161 => {}
         10147 if state.open() && (sure || state != State::Unknown) => o.finish(&key, State::Cancelled, "TWS no longer has it"),
+        // It is over, and this may be the only word of it: TWS lists no order that was left unsent there and then deleted.
+        10148 if state.open() && n.message.contains("state: Cancelled") => o.heard(&key, News::Cancelled, 0.0, 0.0),
+        10148 if state.open() && n.message.contains("state: Filled") => o.heard(&key, News::Filled, 0.0, 0.0),
         10147 | 10148 => {}
         399 | 404 | 2109 if !unwanted => o.set(&key, state, words),
         _ if n.is_warning() => {}
@@ -505,7 +524,7 @@ fn told(o: &mut Orders, n: &Notice, sure: bool) {
 }
 
 /// Send one released order.
-fn place(l: &mut Link, world: &Mutex<World>, key: &str, hold: bool) {
+fn place(l: &Link, world: &Mutex<World>, key: &str, hold: bool) {
     // Only one that is still wanted. It may be stopped or given up on at any time, here or while IBKR is looking.
     let waits = |q: &&mut Order| q.state == State::Sending && q.sent > 0;
     let Some(q) = take(world).orders.find(key).filter(|q| waits(q) && q.id.is_none()).cloned() else { return };
@@ -517,8 +536,7 @@ fn place(l: &mut Link, world: &Mutex<World>, key: &str, hold: bool) {
     }
 }
 
-fn send(l: &mut Link, world: &Mutex<World>, q: &Order, hold: bool) -> Result<(), String> {
-    let account = l.account.clone();
+fn send(l: &Link, world: &Mutex<World>, q: &Order, hold: bool) -> Result<(), String> {
     let list = match &q.opt {
         Some(o) => l.option(&q.symbol, o)?,
         None => l.stock(&q.symbol)?,
@@ -546,11 +564,11 @@ fn send(l: &mut Link, world: &Mutex<World>, q: &Order, hold: bool) -> Result<(),
     let id = l.client.next_order_id();
     let t = Ticket {
         action: if q.buy { Action::Buy } else { Action::Sell }, total_quantity: q.qty, order_type: Some(OrderType::Limit), limit_price: Some(limit), tif: TimeInForce::Day,
-        order_ref: q.key.clone(), outside_rth: false, transmit: !hold, account, ..Default::default()
+        order_ref: q.key.clone(), outside_rth: false, transmit: !hold, account: l.account.clone(), ..Default::default()
     };
     // Its number goes on disk first, so a crash between here and the send can be traced.
     let n = o.find(&q.key).unwrap();
-    (n.id, n.limit) = (Some(id), limit);
+    (n.id, n.limit, n.sent, n.account) = (Some(id), limit, now(), l.account.clone());
     let n = n.clone();
     if !o.save(&n) {
         return Err("Northbook couldn't write its order record, so nothing was sent".into());
@@ -563,14 +581,14 @@ fn send(l: &mut Link, world: &Mutex<World>, q: &Order, hold: bool) -> Result<(),
 }
 
 /// Find the option an order calls for, quote it, and carry on by the chosen route.
-fn price(l: &mut Link, world: &Mutex<World>, key: &str) {
+fn price(l: &Link, world: &Mutex<World>, key: &str) {
     let r = quote(l, world, key);
     let o = &mut take(world).orders;
     match r {
         // Everything may have been stopped while IBKR was looking.
         _ if o.find(key).is_none_or(|q| q.state != State::Pricing) => {}
         Err(e) if e == SLOW => o.later(key, SLOW),
-        Err(e) => o.set(key, State::Refused, e),
+        Err(e) => o.decline(key, e),
         Ok(p) => {
             let q = o.find(key).unwrap();
             (q.opt, q.limit, q.state, q.note) = (Some(p.opt), p.limit, State::Waiting, p.note);
@@ -597,7 +615,7 @@ struct Quote {
     late: bool,
 }
 
-fn quote(l: &mut Link, world: &Mutex<World>, key: &str) -> Result<Quote, String> {
+fn quote(l: &Link, world: &Mutex<World>, key: &str) -> Result<Quote, String> {
     let (q, with) = {
         let o = &mut take(world).orders;
         let q = o.find(key).cloned().ok_or("It was removed")?;

@@ -4,7 +4,8 @@
 use crate::engine::{Fired, Act, Engine, Lot, Maker, Rule, fee_sell};
 use crate::fmt;
 use crate::options;
-use crate::orders::{Limits, Opt, Orders, Price, Route, Signal, State, now};
+use crate::broker::{new_york, session};
+use crate::orders::{Limits, Opt, Orders, Paper, Price, Route, Signal, State, Until, now};
 use crate::rules::VENUES;
 use crate::sim::{Book, Event, Shock, Sim};
 use crate::tape::{Tape, Tick};
@@ -75,9 +76,10 @@ pub struct World {
     due: Vec<String>,
     /// Signals waiting for a better moment, and when each fired.
     later: Vec<(Fired, usize)>,
-    /// When the last live quote or trade came, and whether the user knows that they have stopped.
+    /// When the last live quote or trade came.
     pub heard: Instant,
-    warned: bool,
+    /// The market is closed now, by IBKR's trading hours.
+    pub shut: bool,
     old: Option<Book>,
     target: f64,
     own: Option<f64>,
@@ -125,7 +127,7 @@ impl World {
             due: vec![],
             later: vec![],
             heard: Instant::now(),
-            warned: false,
+            shut: false,
             old: None,
             target: 0.0,
             own: None,
@@ -173,7 +175,7 @@ impl World {
         if off > 0 {
             e.say("Alert", format!("Alerts that trade are switched off, because the prices are now for {}. Tick them again to use them", src.symbol()));
         }
-        (self.eng, self.src) = (e, src);
+        (self.eng, self.src, self.orders.blind) = (e, src, false);
     }
 
     /// Live prices take the place of whatever was on.
@@ -185,19 +187,35 @@ impl World {
 
     /// A live quote, `t` seconds after the first.
     pub fn quote(&mut self, t: f64, b: Book) {
-        (self.heard, self.warned) = (Instant::now(), false);
+        (self.heard, self.orders.blind) = (Instant::now(), false);
+        self.sync();
         self.eng.quote(t, b);
         self.react();
     }
 
+    /// On live prices, tell the engine whose profit counts, and what closing a position has to wait for.
+    fn sync(&mut self) {
+        let o = &self.orders;
+        let paper = o.way_out().paper();
+        self.eng.whose(paper.then_some(o.pnl));
+        self.eng.barred = match o.away() {
+            _ if !paper => None,
+            _ if self.shut => Some("the market to open"),
+            None => None,
+            Some(_) if o.cut => Some("TWS to reach IBKR again"),
+            Some(_) => Some("the paper account"),
+        };
+    }
+
     /// Time passing on live prices, with or without a new one.
     pub fn pass(&mut self, t: f64) {
+        self.sync();
         self.eng.advance(t);
         self.react();
         self.eng.pause = false;
-        if !self.warned && self.heard.elapsed().as_secs() >= SILENT && self.relied_on() {
-            self.warned = true;
-            self.orders.warn(&format!("No new {} price for {} minutes, so your alerts can't see the market", self.src.symbol(), SILENT / 60));
+        if !self.orders.blind && self.heard.elapsed().as_secs() >= SILENT && self.relied_on() {
+            self.orders.blind = true;
+            self.orders.warn(format!("No new {} price for {} minutes, so your alerts can't see the market", self.src.symbol(), SILENT / 60), Until::Priced);
         }
     }
 
@@ -218,6 +236,13 @@ impl World {
         let (now, with) = (self.eng.now, self.orders.with);
         if std::mem::take(&mut self.orders.stopped) {
             self.forget("Everything was stopped while it waited for a better moment");
+        }
+        for why in std::mem::take(&mut self.eng.owed) {
+            // The market's hours are no news, and an account that can be reached lists its positions in a moment.
+            let up = matches!(self.orders.paper, Paper::Live { .. }) && !self.orders.cut;
+            if let Some(what) = self.eng.barred.filter(|_| !up) {
+                self.orders.warn(format!("{why}, but {} can't be sold yet. Northbook waits for {what}", self.src.symbol()), Until::Back);
+            }
         }
         for f in std::mem::take(&mut self.eng.fired) {
             // Without the models there is no forecast to wait for.
@@ -253,6 +278,11 @@ impl World {
         (self.src.live() && self.link == Link::Live && s >= OLD).then_some(s)
     }
 
+    /// Whether an alert that is on trades in the paper account.
+    pub fn trades(&self) -> bool {
+        self.src.live() && self.orders.way_out().paper() && self.eng.rules.iter().any(|r| r.on && r.act.trades())
+    }
+
     /// Whether anything of the user's depends on the price: an alert that trades, or a position on its way out.
     fn relied_on(&self) -> bool {
         self.eng.rules.iter().any(|r| r.on && r.act.trades()) || !self.orders.closing().is_empty()
@@ -272,13 +302,6 @@ impl World {
 
     /// Send one signal down the chosen route.
     fn signal(&mut self, f: Fired) {
-        if self.eng.book.is_none() {
-            // Alerts need prices to fire, so this is no more than a moment after a connection came up.
-            if f.act == Act::Close && self.orders.route.paper() {
-                self.orders.warn(&format!("{} was not closed. It has no quote yet", self.src.symbol()));
-            }
-            return;
-        }
         let practice = self.orders.route == Route::Practice;
         let edge = self.eng.quotes.alpha / 100.0;
         let old = self.silence().filter(|_| self.orders.route != Route::Tell);
@@ -289,7 +312,7 @@ impl World {
             let s = self.wants(&f, 0.0);
             self.orders.close(&s.symbol, &f.why, s.price, s.bid, s.ask);
             if let Some(n) = old {
-                self.orders.warn(&format!("The last {} price is {n} s old, so its sale may not fill", s.symbol));
+                self.orders.warn(format!("The last {} price is {n} s old, so its sale may not fill", s.symbol), Until::Sold(s.symbol));
             }
             return;
         }
@@ -530,6 +553,7 @@ impl World {
             s.store(true, Relaxed);
         }
         self.link = Link::Off;
+        self.forget("Its prices were switched off while it waited for a better moment");
     }
 }
 
@@ -587,8 +611,12 @@ pub fn connect(world: Arc<Mutex<World>>, port: u16, symbol: String, wake: impl F
             };
             if let Err(e) = stream(&world, port, &symbol, &stop, &say, &wake) {
                 let mut w = take(&world);
-                if !stop.load(Relaxed) && w.link == Link::Live && w.relied_on() {
-                    w.orders.warn(&format!("{symbol} prices stopped, so your alerts can't see the market. Connect them again"));
+                if !stop.load(Relaxed) && w.link == Link::Live {
+                    w.forget("Its prices stopped while it waited for a better moment");
+                    if w.relied_on() {
+                        w.orders.blind = true;
+                        w.orders.warn(format!("{symbol} prices stopped, so your alerts can't see the market. Connect them again"), Until::Priced);
+                    }
                 }
                 drop(w);
                 say(Link::Failed(e));
@@ -609,12 +637,14 @@ fn asked(port: u16, symbol: &str) {
 const LOST: &str = "The connection to IBKR was lost. Check that TWS or IB Gateway is still running";
 
 /// Connect as client number `id`. The connection this one replaces may still be closing and hold the same number, so a
-/// refusal is not final at once.
+/// refusal is not final at once. No answer at all is.
 pub fn dial(addr: &str, id: i32) -> Result<Client, String> {
     let mut tries = 0;
     loop {
+        let t = Instant::now();
         match Client::connect(addr, id) {
             Ok(c) => return Ok(c),
+            Err(_) if t.elapsed().as_secs() > 5 => return Err("TWS or IB Gateway is there but doesn't answer. Look whether it asks about the connection, or restart it if it hangs. Then connect again".into()),
             Err(_) if tries < 6 => {
                 tries += 1;
                 std::thread::sleep(Duration::from_millis(500));
@@ -637,7 +667,11 @@ fn stream(world: &Mutex<World>, port: u16, symbol: &str, stop: &AtomicBool, say:
     say(Link::Busy(format!("Looking up {symbol}")));
     let ask = Contract::stock(symbol).on_exchange("SMART").in_currency("USD").build();
     let found = client.contract_details(&ask).subscribe().and_then(|s| s.collect_to_end_within(Duration::from_secs(20))).map_err(|e| format!("IBKR could not look up {symbol}: {e}"))?;
-    let c = found.into_iter().next().ok_or_else(|| format!("IBKR has no US-dollar stock called {symbol}"))?.contract;
+    let d = found.into_iter().next().ok_or_else(|| format!("IBKR has no US-dollar stock called {symbol}"))?;
+    // Without them the market counts as open, and an order meets its own check of them.
+    let hours = d.liquid_sessions().unwrap_or_default();
+    let shut = || !hours.is_empty() && !session(&hours, new_york(now())).0;
+    let c = d.contract;
     let home = c.primary_exchange.to_string();
     if !VENUES.iter().any(|v| !v.2 && v.1 == home) {
         return Err(format!("{symbol} is listed on {home}. Northbook follows US listings only"));
@@ -674,7 +708,7 @@ fn stream(world: &Mutex<World>, port: u16, symbol: &str, stop: &AtomicBool, say:
         let next_trade = |w: &mut World| -> Result<bool, String> {
             let Some(item) = trades.as_ref().and_then(|s| s.try_next()) else { return Ok(false) };
             if let SubscriptionItem::Data(t) = item.map_err(bad)? {
-                (w.heard, w.warned) = (Instant::now(), false);
+                (w.heard, w.orders.blind) = (Instant::now(), false);
                 if t.size > 0.0 && t.price > 0.0 {
                     w.eng.trade(clock(), 100.0 * t.price, lot(t.size));
                 }
@@ -700,6 +734,7 @@ fn stream(world: &Mutex<World>, port: u16, symbol: &str, stop: &AtomicBool, say:
                     let b = Book { pb: 100.0 * q.price_bid, qb: lot(q.size_bid), pa: 100.0 * q.price_ask, qa: lot(q.size_ask) };
                     if begun.is_none() {
                         w.go_live(Source::Ib { symbol: symbol.into(), stand_in }, b.mid());
+                        w.shut = shut();
                         debug_assert!(w.eng.fees_on_sale() == fee_sell(b.mid()));
                         w.clock0 = time_of_day() - clock();
                         w.eng.say("IBKR", format!("Receiving {symbol} quotes{}", if stand_in { " from the stand-in gateway" } else { "" }));
@@ -714,9 +749,10 @@ fn stream(world: &Mutex<World>, port: u16, symbol: &str, stop: &AtomicBool, say:
                 while next_trade(&mut w)? {
                     got = true;
                 }
-                let now = w.eng.now;
+                let secs = w.eng.now;
+                w.shut = shut();
                 w.pass(clock());
-                got |= w.eng.now != now;
+                got |= w.eng.now != secs;
             }
         }
         if got {

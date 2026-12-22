@@ -483,7 +483,7 @@ fn the_orders_page_sets_the_route_and_limits() {
     click(&mut h, "Stop everything");
     assert_eq!(w!(h).orders.route, Route::Tell);
     click(&mut h, "Dismiss");
-    assert!(w!(h).orders.alarm.is_none());
+    assert!(w!(h).orders.alarm().is_none());
     click(&mut h, "Daily ideas");
     assert!(h.state().orders.daily);
     click(&mut h, "Live signals");
@@ -679,9 +679,45 @@ fn the_pages_say_what_is_not_watched_sent_or_certain() {
     h.run_steps(3);
     assert!(says(&h, "Sell 100 SPY at $599.69 or more. Cancelled. 40 of 100 filled at $600.00. Not filled within a minute"));
     assert!(says(&h, "counting a trade"));
-    w!(h).orders.link(true);
+    w!(h).orders.link(true, false);
     h.run_steps(3);
     assert!(says(&h, "TWS has lost its connection to IBKR. Nothing can be sent or cancelled until it is back."));
+    // A route to the account says when that can't be reached, and which routes still go out after the loss limit.
+    let head = |h: &mut H, set: &dyn Fn(&mut northbook::orders::Orders)| {
+        set(&mut w!(h).orders);
+        h.run_steps(3);
+        ["TWS has lost its connection to IBKR, so nothing is sent.", "The paper account isn't connected, so nothing is sent.", "Orders go straight to the paper account.", "Signals are written down. Closing a position still goes out.",
+            "Your loss limit stopped everything but closing a position, which still follows: send it at once. Pick a route to start again.", "Signals are written down. Nothing is ordered."].iter().map(|s| says(h, s)).collect::<Vec<_>>()
+    };
+    let only = |on: &[usize]| (0..6).map(|n| on.contains(&n)).collect::<Vec<_>>();
+    assert_eq!(head(&mut h, &|o| { o.stop("test"); o.choose(Route::Send) }), only(&[0]));
+    assert_eq!(head(&mut h, &|o| { o.link(false, false); o.paper = Paper::Off }), only(&[1]));
+    assert_eq!(head(&mut h, &|o| (o.paper, o.positions_in, o.pnl) = (Paper::Live { account: "DU0000000".into(), stand_in: false }, true, Some(0.0))), only(&[2]));
+    assert_eq!(head(&mut h, &|o| o.halt("test", true)), only(&[3, 4]));
+    click(&mut h, "Stop everything");
+    assert_eq!(head(&mut h, &|_| ()), only(&[5]));
+    click(&mut h, Route::Tell.name());
+    click(&mut h, Route::Send.name());
+    assert_eq!(head(&mut h, &|_| ()), only(&[2]));
+    // An alert that would close a position waits for the market, and its profit is the account's.
+    let close = Rule { act: Act::Close, level: 610.0, ..price };
+    let profit = Rule { metric: Metric::YourPnl, level: -200.0, ..close };
+    {
+        let mut w = w!(h);
+        w.eng.set_rules(vec![close, profit]);
+        (w.shut, w.orders.pnl) = (true, Some(-12.0));
+        w.pass(1.0);
+    }
+    tab(&mut h, Tab::Alerts);
+    assert!(says(&h, "No alert is watching the market yet.") && says(&h, "Now $600.00, past the limit. Waits for the market to open") && says(&h, "Now −$12 in the paper account. Waits for the market to open"));
+    (w!(h).shut, w!(h).orders.pnl) = (false, None);
+    w!(h).pass(1.1);
+    h.run_steps(3);
+    assert!(says(&h, "One alert is watching the market.") && says(&h, "Waits for the paper account"));
+    // Nothing is watched any more once the prices have stopped.
+    w!(h).link = Link::Failed("gone".into());
+    h.run_steps(3);
+    assert!(says(&h, "No alert is watching the market. Its prices have stopped."));
 }
 
 /// Ask the window to close, and say what the app told the window to do about it.
@@ -712,6 +748,22 @@ fn closing_with_open_orders_asks_first() {
     h.run_steps(2);
     click(&mut h, "Leave them open");
     assert!(!close(&mut h).contains(&ViewportCommand::CancelClose), "the user has decided");
+    // A position on its way out needs the app too, between two sales as well.
+    let mut h = open(SIZE, 1);
+    asked(&mut h, &[]);
+    {
+        let mut w = w!(h);
+        w.orders.positions_in = false;
+        w.orders.close("SPY", "test", Price::Ibkr, 600.0, 600.01);
+        assert_eq!((w.orders.open(), w.orders.closing()), (0, vec!["SPY"]));
+    }
+    assert!(close(&mut h).contains(&ViewportCommand::CancelClose));
+    h.run_steps(2);
+    h.get_by_label("SPY is still being sold");
+    h.get_by_label("Northbook can't go on selling SPY once it is closed.");
+    assert!(h.query_by_label("Cancel them first").is_none());
+    click(&mut h, "Close anyway");
+    assert!(!close(&mut h).contains(&ViewportCommand::CancelClose));
     // Once an order is done it no longer holds the window.
     let mut h = open(SIZE, 1);
     let k = h.state().world.lock().unwrap().orders.add(&s, 716.27, State::Working, None);

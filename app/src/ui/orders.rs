@@ -7,7 +7,7 @@ use crate::daily::{self, Daily};
 use crate::engine::Act;
 use crate::feed::{Source, World};
 use crate::fmt::*;
-use crate::orders::{Order, Orders, Paper, Route, State, With, day, now};
+use crate::orders::{Order, Orders, Paper, Route, State, With, now};
 use crate::rules::PROFILES;
 use eframe::egui::*;
 use std::path::PathBuf;
@@ -108,8 +108,11 @@ pub fn show(ui: &mut Ui, w: &mut World, s: &mut Page, port: u16, proof: &str) ->
                 // A position on its way out is still sold when the loss limit stops everything else.
                 (_, Route::Tell) if !out.is_empty() => format!("Signals are written down. {out} is still being sold."),
                 (_, Route::Practice) if !out.is_empty() => format!("Signals trade inside this app only. {out} is still being sold."),
+                (_, Route::Tell) if o.way_out().paper() => "Signals are written down. Closing a position still goes out.".into(),
                 (_, Route::Tell) => "Signals are written down. Nothing is ordered.".into(),
                 (_, Route::Practice) => "Signals trade inside this app only.".into(),
+                _ if o.cut => "TWS has lost its connection to IBKR, so nothing is sent.".into(),
+                _ if !matches!(o.paper, Paper::Live { .. }) => "The paper account isn't connected, so nothing is sent.".into(),
                 (_, Route::Ask) => "Orders wait for your yes.".into(),
                 (_, Route::Hold) => "Orders appear in TWS unsent.".into(),
                 (_, Route::Send) => "Orders go straight to the paper account.".into(),
@@ -136,7 +139,9 @@ fn live(ui: &mut Ui, w: &mut World, proof: &str) -> Option<Tab> {
     if choose(ui, &mut r, &Route::ALL.map(|r| (r, r.name()))) {
         o.choose(r);
     }
-    ui.label(small(o.route.what()));
+    ui.label(small(if o.route != Route::Tell || o.way_out() == Route::Tell { o.route.what().to_string() } else {
+        format!("Your loss limit stopped everything but closing a position, which still follows: {}. Pick a route to start again.", o.way_out().name().to_lowercase())
+    }));
     ui.add_space(4.0);
     ui.horizontal(|ui| {
         ui.label("Trade with");
@@ -296,7 +301,7 @@ fn record(ui: &mut Ui, o: &mut Orders) {
         ui.label(dim("Nothing yet. Signals and orders appear here."));
         return;
     }
-    let today = day(now());
+    let today = local(now()).date();
     ScrollArea::vertical().id_salt("record").auto_shrink([false; 2]).show_rows(ui, 28.0, rows.len(), |ui, range| {
         ui.spacing_mut().item_spacing.y = 0.0;
         for (i, q) in range.clone().zip(&rows[range]) {
@@ -308,7 +313,7 @@ fn record(ui: &mut Ui, o: &mut Orders) {
                 let note = if more.is_empty() { q.why.clone() } else { more.clone() };
                 resp.widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("{what}. {name}. {note}")));
                 let (p, y) = (ui.painter(), r.center().y);
-                let d = day(q.at);
+                let d = local(q.at).date();
                 let when = if d == today { clock_of(q.at) } else { format!("{} {}", &d.month().to_string()[..3], d.day()) };
                 p.text(pos2(r.left(), y), Align2::LEFT_CENTER, when, body(14.0), DIM);
                 p.circle_filled(pos2(r.left() + 82.0, y), 4.0, colour(q.state));
@@ -341,9 +346,14 @@ fn record(ui: &mut Ui, o: &mut Orders) {
     });
 }
 
-fn clock_of(at: i64) -> String {
+/// A Unix time on this computer's clock.
+fn local(at: i64) -> time::OffsetDateTime {
     let off = time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC);
-    let t = time::OffsetDateTime::from_unix_timestamp(at).unwrap_or(time::OffsetDateTime::UNIX_EPOCH).to_offset(off);
+    time::OffsetDateTime::from_unix_timestamp(at).unwrap_or(time::OffsetDateTime::UNIX_EPOCH).to_offset(off)
+}
+
+fn clock_of(at: i64) -> String {
+    let t = local(at);
     format!("{}:{:02}:{:02}", t.hour(), t.minute(), t.second())
 }
 
@@ -400,7 +410,7 @@ fn account(ui: &mut Ui, o: &mut Orders, port: u16) {
     }
     rule(ui);
     ui.label(head("Your limits", 17.0));
-    ui.label(small("Checked before anything is sent. Selling to get out of a position is always allowed."));
+    ui.label(small("Checked before anything is sent. Selling to get out of a position is always allowed. The day's loss is in the account's base currency, as IBKR reports it."));
     ui.add_space(2.0);
     let l = &mut o.limits;
     limit(ui, "One order", &mut l.order, "$", 50.0, 100.0..=crate::rules::MAX_NOTIONAL);
@@ -421,7 +431,7 @@ fn account(ui: &mut Ui, o: &mut Orders, port: u16) {
     });
     ui.checkbox(&mut l.worth, "Skip trades that can't cover costs").on_hover_text("When an alert trades the forecast, compare it with the spread and fees of getting in and out");
     rule(ui);
-    let busy = o.route.paper() || o.open() > 0 || !o.closing().is_empty() || o.list.iter().any(|o| matches!(o.state, State::Waiting | State::Pricing));
+    let busy = o.way_out().paper() || o.open() > 0 || !o.closing().is_empty() || o.list.iter().any(|o| matches!(o.state, State::Waiting | State::Pricing));
     let b = Button::new(RichText::new("Stop everything").font(strong(14.5))).stroke(Stroke::new(1.5, RED));
     let r = ui.add_enabled_ui(busy, |ui| ui.add_sized([RAIL - 34.0, 36.0], b)).inner;
     if r.on_hover_text("Cancel every open order and only write signals down").clicked() {

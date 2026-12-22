@@ -132,7 +132,7 @@ fn shots() {
             if let Some(k) = k {
                 o.fill(&k, "e1", 3.0, 711.97);
             }
-            o.link(true);
+            o.link(true, false);
             o.stop("You stopped everything");
         }),
         ("m0", |h| h.state_mut().desk.pick = Some(0)),

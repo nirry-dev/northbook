@@ -91,7 +91,7 @@ class FakeGateway:
         # How it is being difficult, and orders it has not acknowledged: see steer()
         self.mute, self.early, self.others, self.queue, self.kept, self.broken = set(), False, {}, [], [], False
         self.deaf = self.block = self.silent = self.frozen = False
-        self.late = self.cut = self.shy = 0
+        self.late = self.cut = self.shy = self.slow = 0
         self.blind = {}                                  # until when a client's own open orders are missing from its list
 
     async def __aenter__(self):
@@ -180,7 +180,7 @@ class FakeGateway:
             self.pnl.pop(w, None)
         elif mid in (5, 16):
             for r in reversed(list(self.book.values())):
-                if r.state in WORKING and (mid == 16 or r.client == self.clients[w]) and now >= self.blind.get(w, 0):
+                if r.state in (*WORKING, "PendingSubmit") and (mid == 16 or r.client == self.clients[w]) and now >= self.blind.get(w, 0):
                     self._show(r, w)
             self._send(w, 53, "OpenOrdersEnd")
         elif mid == 7:
@@ -281,6 +281,14 @@ class FakeGateway:
             r.state = "ApiPending"
             self.queue.append(r)
             return self._status(r, w)
+        if self.slow:                                    # TWS has it and says nothing yet
+            r.state = "PendingSubmit"
+            asyncio.get_running_loop().call_later(self.slow / 1000, lambda: r.state == "PendingSubmit" and w in self.clients and self._accept(w, q, r))
+            return
+        self._accept(w, q, r)
+
+    def _accept(self, w, q, r):
+        o = r.order
         opt = self.options.get(q.contract.conId)
         size = 100 if opt else 1
         why = ("Cannot sell an option that is not held" if opt and o.action == "SELL" and float(o.totalQuantity) > self.held.get(q.contract.conId, (0, 0))[0] else
@@ -304,7 +312,7 @@ class FakeGateway:
             return
         if r is None or r.state == "Lost":
             return self._error(w, oid, 10147, f"OrderId {oid} that needs to be cancelled is not found.")
-        if r.state not in (*WORKING, "Held"):
+        if r.state not in (*WORKING, "Held", "PendingSubmit"):
             return self._error(w, oid, 10148, f"OrderId {oid} that needs to be cancelled cannot be cancelled, state: {r.state}.")
         held, r.state = r.state == "Held", "Cancelled"
         if self.cut:
@@ -328,12 +336,14 @@ class FakeGateway:
         early on|off                          report a position before the fill that changed it
         mute [SYMBOL ...]                     never answer lookups of these, as TWS has been seen to do
         transmit                              press Transmit on every held order
+        discard                               delete every held order by hand, of which TWS says nothing
         drop SYMBOL                           cancel its working orders by hand
         edit SYMBOL SHARES                    change the size of its open purchases by hand
         hold SYMBOL CURRENCY SHARES COST [ACCOUNT]   change a position by hand, or one in another account
         part SYMBOL SHARES                    fill exactly this many of its working orders, at their limit
         cut SHARES                            fill this many of the next order that is cancelled, as the cancel arrives
         late MS                               report fills and positions this long after the status that counts them
+        slow MS                               say nothing about a new order for this long
         deaf|block|silent|frozen on|off       ignore cancels, keep lists for later, acknowledge no order, send no quotes
         outage on|off                         lose the connection to IBKR: say so, and the first three of those at once
         hang SECONDS                          stop altogether for a while, then go on where it was
@@ -348,7 +358,7 @@ class FakeGateway:
         if what in ("fills", "early", "deaf", "block", "silent", "frozen"):
             setattr(self, what, a[0] == "on")
             self._answer()
-        elif what in ("late", "cut"):
+        elif what in ("late", "cut", "slow"):
             setattr(self, what, int(a[0]))
         elif what == "outage":
             self.broken = self.deaf = self.block = self.silent = a[0] == "on"
@@ -390,7 +400,7 @@ class FakeGateway:
             of = {cid: (o.symbol, o.expiry, o.strike, o.call) for cid, o in self.options.items()}
             return json.dumps([[*of.get(c, (self._describe(c)["symbol"], "", 0.0, False)), n] for c, (n, _) in self.held.items() if n])
         elif what == "idle":
-            left = [r.state for r in self.book.values() if r.state in (*WORKING, "Held", "ApiPending")]
+            left = [r.state for r in self.book.values() if r.state in (*WORKING, "Held", "ApiPending", "PendingSubmit")]
             if left:
                 raise ValueError(left)
         elif what == "hangup":
@@ -402,6 +412,9 @@ class FakeGateway:
             for (client, oid), r in list(self.book.items()):
                 if r.state == "Held":
                     self.release(client, oid)
+        elif what == "discard":
+            for r in self.book.values():
+                r.state = "Cancelled" if r.state == "Held" else r.state
         elif what == "drop":
             for r in self.book.values():
                 if r.state in WORKING and r.contract.symbol == a[0]:
