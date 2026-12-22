@@ -745,17 +745,21 @@ fn stop_says_what_it_could_not_do_and_does_it_later() {
     o.link(false);
     assert_eq!(sent(&rx), [Cmd::Cancel(k.clone())]);
     assert!(!o.find(&k).unwrap().remarks().contains("can't be reached"));
-    // It answers nothing: said once, and asked again every few seconds.
+    // It answers nothing: asked again every few seconds, later once a minute, and said once.
     (o.alarm, o.positions_in) = (None, true);
+    let repeats = |o: &mut Orders, after: i64| {
+        o.find(&k).unwrap().again -= after;
+        o.insist();
+        o.insist();
+        sent(&rx).len()
+    };
+    assert_eq!((repeats(&mut o, 4), repeats(&mut o, 2)), (0, 1));
     o.age(now() + 21);
     assert_eq!(o.alarm.take().as_deref(), Some("IBKR hasn't confirmed that an order was cancelled. It may still be open, so look in TWS"));
     assert!(o.find(&k).unwrap().remarks().ends_with("IBKR hasn't confirmed it"));
     o.age(now() + 22);
     assert_eq!(o.alarm, None);
-    o.find(&k).unwrap().asked -= 6;
-    o.insist();
-    o.insist();
-    assert_eq!(sent(&rx), [Cmd::Cancel(k.clone())]);
+    assert_eq!((repeats(&mut o, 59), repeats(&mut o, 2)), (0, 1));
     // One left unsent in TWS and stopped while disconnected is cancelled over the next connection too.
     let h = { o.route = Route::Hold; o.act(&signal(20.0)) };
     let id = o.list.len() as i32;
@@ -832,21 +836,26 @@ fn an_order_ibkr_still_has_is_never_written_off() {
 
 #[test]
 fn an_unsent_sale_is_replaced_and_a_new_route_counts_at_once() {
-    // The sale lies in TWS. A second alert to close cancels it and leaves one at the price now.
-    let (mut o, rx) = paper(Route::Hold, None);
-    o.held.insert("SPY".into(), own("SPY", 100.0, 20.0));
-    o.close("SPY", "one", Price::Ibkr, 20.0, 20.01);
-    let a = o.list[0].key.clone();
-    o.set(&a, State::Held, "");
-    o.carry_on("SPY", Price::Ibkr, 19.0, 19.01);
-    assert!(o.closing().is_empty() && sent(&rx).len() == 1);
-    o.close("SPY", "two", Price::Ibkr, 18.0, 18.01);
-    assert_eq!(sent(&rx), [Cmd::Cancel(a.clone())], "never two at once");
-    o.heard(&a, News::Cancelled, 0.0, 100.0);
-    list(&mut o, &[("SPY", 100.0)]);
-    o.carry_on("SPY", Price::Ibkr, 18.0, 18.01);
-    let q = o.list.last().unwrap();
-    assert_eq!((q.limit, sent(&rx)), (17.99, vec![Cmd::Place { key: q.key.clone(), hold: true }]));
+    // The sale lies in TWS. A second alert to close, a moment later or at once, cancels it and leaves one at the price now.
+    for moment in [true, false] {
+        let (mut o, rx) = paper(Route::Hold, None);
+        o.held.insert("SPY".into(), own("SPY", 100.0, 20.0));
+        o.close("SPY", "one", Price::Ibkr, 20.0, 20.01);
+        let a = o.list[0].key.clone();
+        o.set(&a, State::Held, "");
+        if moment {
+            o.carry_on("SPY", Price::Ibkr, 19.0, 19.01);
+            assert!(o.closing().is_empty());
+        }
+        assert_eq!(sent(&rx).len(), 1);
+        o.close("SPY", "two", Price::Ibkr, 18.0, 18.01);
+        assert_eq!(sent(&rx), [Cmd::Cancel(a.clone())], "never two at once");
+        o.heard(&a, News::Cancelled, 0.0, 100.0);
+        list(&mut o, &[("SPY", 100.0)]);
+        o.carry_on("SPY", Price::Ibkr, 18.0, 18.01);
+        let q = o.list.last().unwrap();
+        assert_eq!((q.limit, sent(&rx)), (17.99, vec![Cmd::Place { key: q.key.clone(), hold: true }]));
+    }
     // The route changes while a sale is working. That one is left to finish, and what follows it goes the new way.
     for (route, left) in [(Route::Tell, None), (Route::Ask, Some(State::Waiting))] {
         let (mut o, rx) = paper(Route::Send, None);
@@ -1504,7 +1513,6 @@ fn a_stop_during_an_outage_is_carried_out_after_it() {
     std::thread::sleep(Duration::from_secs(1));
     assert_eq!(note(&w, &a).0, State::Working);
     g.steer("deaf off");
-    feed::take(&w).orders.find(&a).unwrap().asked = 0;
     is(&w, &a, State::Cancelled);
     // One left unsent in TWS and stopped while Northbook is disconnected goes over the next connection.
     feed::take(&w).orders.choose(Route::Hold);

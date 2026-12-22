@@ -413,7 +413,7 @@ fn listen(client: &Client, world: &Mutex<World>, account: String, tx: Sender<Cmd
             if let Some(loss) = o.past() {
                 o.halt(&format!("The paper account is down {} today, past your {} limit. Northbook stopped sending orders", usd(loss, 0), usd(o.limits.loss, 0)), true);
             }
-            if !is.0 && o.list.iter().any(|q| q.unwanted && q.state.open() && q.asked == 0) {
+            if !is.0 {
                 o.insist();
             }
             // Fills that IBKR has counted usually arrive with the count. Ask for them when they don't.

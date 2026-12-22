@@ -225,9 +225,12 @@ pub struct Order {
     /// It is to be cancelled, whether or not IBKR has heard yet.
     #[serde(default)]
     pub unwanted: bool,
-    /// When IBKR was last asked to cancel it, and whether the user knows that it has not answered.
+    /// When IBKR was first asked to cancel it (0 if it could not be told), when that was last repeated, and whether the
+    /// user knows that it has not answered.
     #[serde(default)]
     pub asked: i64,
+    #[serde(default)]
+    pub again: i64,
     #[serde(default)]
     pub late: bool,
     /// How much IBKR says has filled. Its reports of those fills can come later, and only they are counted in `filled`.
@@ -413,6 +416,7 @@ pub fn day(at: i64) -> time::Date {
     time::OffsetDateTime::from_unix_timestamp(at).unwrap_or(time::OffsetDateTime::UNIX_EPOCH).to_offset(off).date()
 }
 
+const UNCHECKED: &str = "IBKR hasn't sent today's profit yet, so your loss limit can't be checked";
 const UNSENT: &str = "Left unsent in TWS. If it is still there you can press Transmit";
 /// What an order says that IBKR took too long over. It never left, so a position on its way out is offered again.
 pub const SLOW: &str = "IBKR took too long to look it up, so it was not sent";
@@ -532,7 +536,7 @@ impl Orders {
         self.made += 1;
         let o = Order {
             key: format!("NB-{}-{}", self.run, self.made), at: now(), symbol: s.symbol.clone(), buy: s.shares > 0.0, qty: s.shares.abs(), limit, why: s.why.clone(), price: s.price, basket, opt: None, wants: None, edge: s.edge, state,
-            note: String::new(), id: None, filled: 0.0, paid: 0.0, fees: 0.0, seen: vec![], sent: 0, closing: false, from: None, unwanted: false, asked: 0, late: false, said: 0.0, counted: 0.0, spot: 0.5 * (s.bid + s.ask),
+            note: String::new(), id: None, filled: 0.0, paid: 0.0, fees: 0.0, seen: vec![], sent: 0, closing: false, from: None, unwanted: false, asked: 0, again: 0, late: false, said: 0.0, counted: 0.0, spot: 0.5 * (s.bid + s.ask),
         };
         self.save(&o);
         let key = o.key.clone();
@@ -587,6 +591,11 @@ impl Orders {
             Paper::Live { .. } => None,
             _ => Some("The paper account isn't connected"),
         }
+    }
+
+    /// What the user's yes to an order has to wait for, or none. Given now, it would only be refused.
+    pub fn unready(&self, closing: bool) -> Option<&'static str> {
+        self.away().or((!closing && self.pnl.is_none()).then_some(UNCHECKED))
     }
 
     /// Why an order at such a price may not go to the account, or none.
@@ -649,7 +658,7 @@ impl Orders {
         }
         match self.pnl {
             Some(p) if p <= -l.loss => Some(format!("The paper account is down {} today, past your {} limit", fmt::usd(-p, 0), fmt::usd(l.loss, 0))),
-            None => Some("IBKR hasn't sent today's profit yet, so your loss limit can't be checked".into()),
+            None => Some(UNCHECKED.into()),
             _ => None,
         }
     }
@@ -988,7 +997,9 @@ impl Orders {
             o.sent = 0;
             self.set(key, State::Cancelled, "It had not been sent");
         } else if state.open() {
-            (o.unwanted, o.asked, o.late) = (true, if there { now() } else { 0 }, false);
+            o.late &= there;
+            o.asked = if !there { 0 } else if o.unwanted && o.asked > 0 { o.asked } else { now() };
+            (o.unwanted, o.again) = (true, now());
             let told = self.send.as_ref().is_some_and(|c| c.send(Cmd::Cancel(key.into())).is_ok());
             self.set(key, state, note);
             return there && told;
@@ -1003,15 +1014,16 @@ impl Orders {
             self.warn("TWS has lost its connection to IBKR. Your open orders stay as they are, and nothing can be sent or cancelled until it is back");
         }
         if !cut {
-            self.list.iter_mut().for_each(|o| o.asked = 0);
+            self.list.iter_mut().for_each(|o| (o.asked, o.late) = (0, false));
             self.insist();
         }
     }
 
-    /// Ask again for every cancel that IBKR has not confirmed. Orders left in TWS are never listed, so they are asked for by
+    /// Ask again for every cancel that IBKR has not confirmed, every few seconds at first and later once a minute. One can
+    /// get lost without a word. Orders left in TWS are never listed, so they are asked for by
     /// number like the rest.
     pub fn insist(&mut self) {
-        for (k, note) in self.list.iter().filter(|o| o.unwanted && o.state.open() && now() - o.asked > 5).map(|o| (o.key.clone(), o.note.clone())).collect::<Vec<_>>() {
+        for (k, note) in self.list.iter().filter(|o| o.unwanted && o.state.open() && (o.asked == 0 || now() - o.again > if o.late { 60 } else { 5 })).map(|o| (o.key.clone(), o.note.clone())).collect::<Vec<_>>() {
             self.pull(&k, &note);
         }
     }

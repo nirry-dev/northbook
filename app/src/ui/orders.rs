@@ -82,7 +82,8 @@ pub fn answer(ui: &mut Ui, o: &mut Orders, key: &str, place: (&str, usize)) {
         o.cancel(key, "");
     }
     let b = Button::new(RichText::new(if o.route == Route::Hold { "Put in TWS" } else { "Send" }).font(strong(14.5))).stroke(Stroke::new(1.5, TEAL));
-    if ui.add_enabled(matches!(o.paper, Paper::Live { .. }), b).on_hover_text("To the paper account").on_disabled_hover_text("Connect the paper account first").clicked() && meant {
+    let no = o.unready(o.list.iter().any(|q| q.key == key && q.closing));
+    if ui.add_enabled(no.is_none(), b).on_hover_text("To the paper account").on_disabled_hover_text(no.unwrap_or_default()).clicked() && meant {
         o.release(key, o.route == Route::Hold);
     }
 }
@@ -258,7 +259,8 @@ fn waiting(ui: &mut Ui, o: &mut Orders) {
                 if ui.button("Skip all").clicked() && meant {
                     list.iter().for_each(|q| o.cancel(&q.key, ""));
                 }
-                if ui.add_enabled(matches!(o.paper, Paper::Live { .. }), Button::new("Send all")).on_disabled_hover_text("Connect the paper account first").clicked() && meant {
+                let no = list.iter().find_map(|q| o.unready(q.closing));
+                if ui.add_enabled(no.is_none(), Button::new("Send all")).on_disabled_hover_text(no.unwrap_or_default()).clicked() && meant {
                     // Oldest first: a basket lists its sales before its purchases.
                     list.iter().rev().for_each(|q| { o.release(&q.key, o.route == Route::Hold); });
                 }
@@ -301,7 +303,7 @@ fn record(ui: &mut Ui, o: &mut Orders) {
             ui.push_id(&q.key, |ui| {
                 let meant = settled(ui, ("record", i), &q.key);
                 let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::hover());
-                let (what, name) = (if q.state == State::Filled || q.state == State::Practised && q.filled > 0.0 { format!("{} at {}", q.words(), usd(q.paid / q.filled, 2)) } else { sentence(q) }, q.state.name());
+                let (what, name) = (if q.filled > 0.0 && matches!(q.state, State::Filled | State::Practised) { format!("{} at {}", q.words(), usd(q.paid / q.filled, 2)) } else { sentence(q) }, q.state.name());
                 let more = q.remarks();
                 let note = if more.is_empty() { q.why.clone() } else { more.clone() };
                 resp.widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("{what}. {name}. {note}")));

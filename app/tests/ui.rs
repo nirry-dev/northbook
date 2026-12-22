@@ -495,7 +495,7 @@ fn the_orders_page_sets_the_route_and_limits() {
 fn asked(h: &mut H, shares: &[f64]) -> Vec<String> {
     let mut w = w!(h);
     let o = &mut w.orders;
-    (o.route, o.paper, o.positions_in) = (Route::Ask, Paper::Live { account: "DU0000000".into(), stand_in: false }, true);
+    (o.route, o.paper, o.positions_in, o.pnl) = (Route::Ask, Paper::Live { account: "DU0000000".into(), stand_in: false }, true, Some(0.0));
     let k: Vec<String> = shares.iter().map(|n| o.add(&Signal { symbol: "SPY".into(), shares: *n, why: "test".into(), price: Price::Ibkr, bid: 20.0, ask: 20.01, edge: None }, 20.03, State::Waiting, None)).collect();
     k.into_iter().rev().collect()
 }
@@ -511,6 +511,17 @@ fn a_click_reaches_only_the_order_it_was_meant_for() {
     let k = asked(&mut h, &[1.0, 2.0, 3.0]);
     h.run_steps(60);
     let first = |h: &mut H, label: &str| h.get_all_by_label(label).next().unwrap().click();
+    // Until the account has been read, a yes would only be refused, so it can't be given.
+    for (positions, pnl) in [(false, Some(0.0)), (true, None)] {
+        (w!(h).orders.positions_in, w!(h).orders.pnl) = (positions, pnl);
+        h.run_steps(2);
+        first(&mut h, "Send");
+        h.run_steps(3);
+        click(&mut h, "Send all");
+        assert_eq!(states(&h, &k), [true; 3]);
+    }
+    (w!(h).orders.positions_in, w!(h).orders.pnl) = (true, Some(0.0));
+    h.run_steps(2);
     // The second click of a double click lands on the order that moved up. It must stay.
     first(&mut h, "Send");
     h.run_steps(1);
