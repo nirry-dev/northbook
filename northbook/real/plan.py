@@ -47,6 +47,17 @@ TICKS = dict(
     fees="IBKR Canada tiered: US$0.0065 a share to take liquidity, as in the desktop app, plus the fees on sales",
 )
 
+NASDAQ = dict(
+    explore=("20251208", "20251209"), held=("20251210", "20251211", "20251212"),
+    days=("20251208", "20251209", "20251210", "20251211", "20251212"),
+    data="Every order on Nasdaq's own exchange (its TotalView-ITCH sample files), 9:30 to 16:00, the same 17 funds. 8 to 12 December 2025 is the only complete week that Nasdaq keeps online.",
+    why="On the explored IEX days the forecast's skill and the saving from waiting almost vanished at national midpoint trades, so they may only show IEX's quote catching up. "
+        "Nasdaq handles several times IEX's trading and its quote is at the national best price more often, which makes this the fairer test.",
+    tests="The measures and pass marks of TICKS, on Nasdaq's quotes and trades, with SPY's slopes fitted on the explored days. The market-maker settings are the ones picked on IEX.",
+    decides="The app keeps its option to wait up to a minute only if the saving passes on the held-back days both at Nasdaq's quotes and at national midpoint trades.",
+    added="22 December 2026 at 01:50 New York time, before any of these files was read",
+)
+
 OLD = dict(
     data="Ken French's daily US market factor and ten industry portfolios from July 1926, Treasury yields from the Federal Reserve from 1962 and its exchange rates "
          "from 1971, all to 31 May 2005. The first study's prices begin the next day, so none of its ideas has seen these years.",
@@ -96,4 +107,4 @@ OTHER = dict(
 
 
 def digest():
-    return hashlib.sha256(json.dumps([EXPLORE, HELD, FUNDS, WARM, TICKS, OLD, CRYPTO, OTHER], sort_keys=True).encode()).hexdigest()[:12]
+    return hashlib.sha256(json.dumps([EXPLORE, HELD, FUNDS, WARM, TICKS, NASDAQ, OLD, CRYPTO, OTHER], sort_keys=True).encode()).hexdigest()[:12]

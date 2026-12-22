@@ -4,6 +4,7 @@
   the same again with GAMMA=0.1 LOTS=1 set and data/replay_tuned as the folder
   python -m northbook.real.ticks --explore
   python -m northbook.real.ticks                 the held-back days, once the plan is committed
+  the last two with --nasdaq for the days from Nasdaq
 """
 import argparse
 import json
@@ -65,8 +66,9 @@ def timed(x, buy, limit=60, least=0.1):
 
 
 def midpoints(d):
-    """{symbol: (seconds after 9:30, cents)} of the day's IEX trades at half-cent prices, which are national midpoints."""
-    t = pq.read_table(ROOT / "data" / "iex" / f"{d}_trades.parquet").to_pandas()
+    """{symbol: (seconds after 9:30, cents)} of the exchange's trades at half-cent prices, which are national midpoints."""
+    f = ROOT / "data" / ("nasdaq" if d in plan.NASDAQ["days"] else "iex") / f"{d}_trades.parquet"
+    t = pq.read_table(f).to_pandas()
     t = t[t.px % 100 == 50]
     start = pd.Timestamp(f"{d[:4]}-{d[4:6]}-{d[6:]} 09:30", tz="America/New_York").value
     return {str(s): ((g.t.to_numpy() - start) / 1e9, g.px.to_numpy() / 100) for s, g in t.groupby("s", observed=True)}
@@ -116,8 +118,8 @@ def _lead(a, s):
     return x[k], y[k]
 
 
-def score(days, tuned=None):
-    slopes = lead_slopes(plan.EXPLORE)
+def score(days, tuned=None, explore=plan.EXPLORE):
+    slopes = lead_slopes(explore)
     R = {k: [] for k in ("skill", "pays", "timing", "skill_mid", "timing_mid", "maker", "maker_gross", "stress", "lead", "tuned", "tuned_pays")}
     table, flow = {}, {}
     for d in days:
@@ -198,14 +200,16 @@ def score(days, tuned=None):
 def main():
     a = argparse.ArgumentParser()
     a.add_argument("--explore", action="store_true")
+    a.add_argument("--nasdaq", action="store_true")
     a = a.parse_args()
-    days = plan.EXPLORE if a.explore else plan.HELD
-    res, table = score(days, tuned=plan.TICKS["tuned_pick"])
+    explore, held = (plan.NASDAQ["explore"], plan.NASDAQ["held"]) if a.nasdaq else (plan.EXPLORE, plan.HELD)
+    days = explore if a.explore else held
+    res, table = score(days, plan.TICKS["tuned_pick"], explore)
     for k, v in res.items():
         print(f"{k:12}", json.dumps({x: round(y, 4) if isinstance(y, float) else y for x, y in v.items()}))
     if not a.explore:
         OUT.mkdir(parents=True, exist_ok=True)
-        (OUT / "ticks.json").write_text(json.dumps(dict(plan=plan.digest(), days=[d for d in days if day("SPY", d)], results=res, funds=table), indent=1))
+        (OUT / ("nasdaq.json" if a.nasdaq else "ticks.json")).write_text(json.dumps(dict(plan=plan.digest(), days=[d for d in days if day("SPY", d)], results=res, funds=table), indent=1))
 
 
 if __name__ == "__main__":

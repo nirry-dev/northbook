@@ -19,6 +19,8 @@ data/iex/
 data/iex_try/
 data/kraken/
 data/tapes/
+data/tapes_nasdaq/
+data/nasdaq/
 data/replay/
 data/raw/
 data/open/

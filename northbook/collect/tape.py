@@ -2,6 +2,7 @@
 
   python -m northbook.collect.tape                 every collected day, every symbol, into data/tapes
   python -m northbook.collect.tape --symbols SPY   one symbol
+  python -m northbook.collect.tape --nasdaq        the days in data/nasdaq, into data/tapes_nasdaq
 
 A tape is "NBT1", the length of a JSON header, the header, then gzip: for each event a varint holding the
 microseconds since the last one and, in its lowest bit, whether it is a trade. Quotes follow with the change in
@@ -62,10 +63,12 @@ def read(day, symbol, folder=IEX, hours=("09:30", "16:00")):
     return get("quotes"), get("trades"), lo
 
 
-def pack(day, symbol, folder=IEX, out=OUT):
+def pack(day, symbol, folder=IEX, out=OUT, credit=CREDIT, link="https://www.iex.io/legal/hist-data-terms"):
     q, x, lo = read(day, symbol, folder)
     q = q[(q.bq > 0) & (q.aq > 0) & (q.ask > q.bid)]
     x = x[(x["flags"] & 0x40) == 0]                            # no extended-hours prints
+    if folder != IEX:
+        x = x[(x["flags"] & 0x08) == 0]                        # nor auctions
     t = np.r_[x.t, q.t]                                       # trades first, so a tie puts the trade before the quote it leaves
     o = np.argsort(t, kind="stable")
     n = len(x)
@@ -74,7 +77,7 @@ def pack(day, symbol, folder=IEX, out=OUT):
     trade = (o < n).astype("i8")
     buf = np.empty(40 * len(t) + 64, "u1")
     size = _pack((t[o] - lo) // 1000, trade, col(x.px, q.bid), col(zero, q.ask), col(x.q, q.bq), col(zero, q.aq), buf)
-    head = json.dumps(dict(symbol=symbol, day=f"{day[:4]}-{day[4:6]}-{day[6:]}", quotes=len(q), trades=n, start=34200, credit=CREDIT, link="https://www.iex.io/legal/hist-data-terms")).encode()
+    head = json.dumps(dict(symbol=symbol, day=f"{day[:4]}-{day[4:6]}-{day[6:]}", quotes=len(q), trades=n, start=34200, credit=credit, link=link)).encode()
     out.mkdir(parents=True, exist_ok=True)
     f = out / f"{symbol}_{day}.nbt"
     f.write_bytes(b"NBT1" + struct.pack("<I", len(head)) + head + gzip.compress(buf[:size].tobytes(), 6, mtime=0))
@@ -87,11 +90,18 @@ def _job(a):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
-    p.add_argument("--symbols", nargs="*", default=SYMBOLS)
+    p.add_argument("--symbols", nargs="*")
     p.add_argument("--days", nargs="*")
+    p.add_argument("--nasdaq", action="store_true")
     a = p.parse_args()
-    days = a.days or sorted(f.stem for f in IEX.glob("*.json"))
-    todo = [(d, s) for d in days for s in a.symbols if not (OUT / f"{s}_{d}.nbt").exists()]
+    if a.nasdaq:
+        from . import nasdaq
+        raw, out, every = nasdaq.OUT, OUT.with_name("tapes_nasdaq"), nasdaq.SYMBOLS
+        more = (raw, out, "A sample day of Nasdaq TotalView-ITCH, for private tests", nasdaq.LIST)
+    else:
+        raw, out, every, more = IEX, OUT, SYMBOLS, ()
+    days = a.days or sorted(f.stem for f in raw.glob("*.json"))
+    todo = [(d, s, *more) for d in days for s in a.symbols or every if not (out / f"{s}_{d}.nbt").exists()]
     with ProcessPoolExecutor(6) as ex:
         for line in ex.map(_job, todo):
             print(line, flush=True)
