@@ -3,6 +3,7 @@ name = "northbook"
 version = "1.0.0"
 edition = "2024"
 description = "Northbook: a quant research desk"
+license = "MIT"
 publish = false
 
 [dependencies]

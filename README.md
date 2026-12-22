@@ -121,3 +121,9 @@ To try the connection without an account, start the stand-in gateway, then the s
 ## The audit
 
 `runs/audit.json` holds the audit after the fix. The first audit failed 58 of 316 checks, all from one closing trade the backtester had not charged for. `last_day_diagnosis` in that file describes that first run.
+
+## License
+
+MIT © Nirry
+
+This covers the code, text and images. It doesn't cover market data. `app/assets/returns.bin` holds daily returns for SPY and the 31 ideas, worked out from Yahoo Finance prices. The daily idea results in `runs`, `site/lab.json` and `app/assets/lab.json` were calculated from the same prices. Check Yahoo's terms before you reuse any of it.
