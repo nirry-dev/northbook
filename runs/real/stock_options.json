@@ -1,0 +1,281 @@
+{
+ "plan": "9c180e94c17b",
+ "day": "2024-01-03",
+ "later": "2026-10-01",
+ "results": {
+  "others": {
+   "passes": false,
+   "covered": 0.43548387096774194,
+   "contracts": 744,
+   "symbols": 31,
+   "without_bid": 0,
+   "spread": 0.09999999999999964,
+   "part": 0.028012083643924858
+  },
+  "others_dearer": {
+   "passes": true,
+   "dearer": 0.9959677419354839,
+   "times": 4.452086313551992,
+   "option": 12.199999999999964,
+   "shares": 2.260384636
+  },
+  "still": {
+   "passes": false,
+   "covered": 0.125,
+   "contracts": 24,
+   "spread": 0.3000000000000007,
+   "part": 0.030381562960473577
+  }
+ },
+ "rest": 0.14,
+ "table": {
+  "AAPL": {
+   "share": 0.1,
+   "floor": 0.11,
+   "contracts": 24.0,
+   "price": 5.5375,
+   "spread": 0.075,
+   "part": 0.0108
+  },
+  "AMD": {
+   "share": 0.04,
+   "floor": 0.02,
+   "contracts": 24.0,
+   "price": 8.7125,
+   "spread": 0.1,
+   "part": 0.0106
+  },
+  "AMZN": {
+   "share": 0.03,
+   "floor": 0.01,
+   "contracts": 24.0,
+   "price": 7.2,
+   "spread": 0.1,
+   "part": 0.011
+  },
+  "DBC": {
+   "share": 0.67,
+   "floor": 0.05,
+   "contracts": 24.0,
+   "price": 0.45,
+   "spread": 0.15,
+   "part": 0.2222
+  },
+  "EEM": {
+   "share": 0.07,
+   "floor": 0.02,
+   "contracts": 24.0,
+   "price": 0.9425,
+   "spread": 0.04,
+   "part": 0.0441
+  },
+  "EFA": {
+   "share": 0.11,
+   "floor": 0.02,
+   "contracts": 24.0,
+   "price": 1.64,
+   "spread": 0.085,
+   "part": 0.0534
+  },
+  "EWA": {
+   "share": 0.36,
+   "floor": 0.1,
+   "contracts": 24.0,
+   "price": 0.6,
+   "spread": 0.1,
+   "part": 0.1678
+  },
+  "EWC": {
+   "share": 0.12,
+   "floor": 0.03,
+   "contracts": 24.0,
+   "price": 0.8125,
+   "spread": 0.05,
+   "part": 0.0852
+  },
+  "GLD": {
+   "share": 0.04,
+   "floor": 0.02,
+   "contracts": 24.0,
+   "price": 3.75,
+   "spread": 0.075,
+   "part": 0.0193
+  },
+  "IEF": {
+   "share": 0.25,
+   "floor": 0.04,
+   "contracts": 24.0,
+   "price": 1.3375,
+   "spread": 0.085,
+   "part": 0.0877
+  },
+  "IWM": {
+   "share": 0.03,
+   "floor": 0.02,
+   "contracts": 24.0,
+   "price": 5.93,
+   "spread": 0.07,
+   "part": 0.0126
+  },
+  "JPM": {
+   "share": 0.04,
+   "floor": 0.03,
+   "contracts": 24.0,
+   "price": 5.175,
+   "spread": 0.125,
+   "part": 0.0214
+  },
+  "LQD": {
+   "share": 0.1,
+   "floor": 0.03,
+   "contracts": 24.0,
+   "price": 1.6675,
+   "spread": 0.095,
+   "part": 0.0551
+  },
+  "META": {
+   "share": 0.03,
+   "floor": 0.02,
+   "contracts": 24.0,
+   "price": 19.2125,
+   "spread": 0.2,
+   "part": 0.0088
+  },
+  "MSFT": {
+   "share": 0.03,
+   "floor": 0.02,
+   "contracts": 24.0,
+   "price": 13.6125,
+   "spread": 0.175,
+   "part": 0.0126
+  },
+  "NVDA": {
+   "share": 0.02,
+   "floor": 0.1,
+   "contracts": 24.0,
+   "price": 26.275,
+   "spread": 0.2,
+   "part": 0.0067
+  },
+  "QQQ": {
+   "share": 0.02,
+   "floor": 0.01,
+   "contracts": 24.0,
+   "price": 9.505,
+   "spread": 0.08,
+   "part": 0.0092
+  },
+  "SHOP": {
+   "share": 0.03,
+   "floor": 0.02,
+   "contracts": 24.0,
+   "price": 4.8875,
+   "spread": 0.05,
+   "part": 0.0125
+  },
+  "SLV": {
+   "share": 0.03,
+   "floor": 0.01,
+   "contracts": 24.0,
+   "price": 0.745,
+   "spread": 0.01,
+   "part": 0.0195
+  },
+  "TLT": {
+   "share": 0.04,
+   "floor": 0.01,
+   "contracts": 24.0,
+   "price": 2.305,
+   "spread": 0.045,
+   "part": 0.0237
+  },
+  "TSLA": {
+   "share": 0.02,
+   "floor": 0.05,
+   "contracts": 24.0,
+   "price": 16.35,
+   "spread": 0.1,
+   "part": 0.0073
+  },
+  "XLB": {
+   "share": 0.16,
+   "floor": 0.05,
+   "contracts": 24.0,
+   "price": 1.9,
+   "spread": 0.15,
+   "part": 0.0678
+  },
+  "XLE": {
+   "share": 0.04,
+   "floor": 0.01,
+   "contracts": 24.0,
+   "price": 2.855,
+   "spread": 0.075,
+   "part": 0.0253
+  },
+  "XLF": {
+   "share": 0.05,
+   "floor": 0.01,
+   "contracts": 24.0,
+   "price": 0.78,
+   "spread": 0.02,
+   "part": 0.0257
+  },
+  "XLI": {
+   "share": 0.13,
+   "floor": 0.02,
+   "contracts": 24.0,
+   "price": 2.3575,
+   "spread": 0.09,
+   "part": 0.0389
+  },
+  "XLK": {
+   "share": 0.05,
+   "floor": 0.03,
+   "contracts": 24.0,
+   "price": 4.7375,
+   "spread": 0.15,
+   "part": 0.026
+  },
+  "XLP": {
+   "share": 0.27,
+   "floor": 0.02,
+   "contracts": 24.0,
+   "price": 1.1025,
+   "spread": 0.1,
+   "part": 0.1286
+  },
+  "XLU": {
+   "share": 0.08,
+   "floor": 0.02,
+   "contracts": 24.0,
+   "price": 1.5725,
+   "spread": 0.065,
+   "part": 0.043
+  },
+  "XLV": {
+   "share": 0.09,
+   "floor": 0.01,
+   "contracts": 24.0,
+   "price": 2.685,
+   "spread": 0.095,
+   "part": 0.0423
+  },
+  "XLY": {
+   "share": 0.06,
+   "floor": 0.03,
+   "contracts": 24.0,
+   "price": 5.0875,
+   "spread": 0.15,
+   "part": 0.0357
+  },
+  "XOM": {
+   "share": 0.04,
+   "floor": 0.02,
+   "contracts": 24.0,
+   "price": 3.825,
+   "spread": 0.06,
+   "part": 0.0193
+  }
+ }
+}

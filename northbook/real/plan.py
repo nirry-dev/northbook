@@ -100,6 +100,27 @@ OPTIONS = dict(
     added="22 December 2026 at 01:59 New York time, before any option price had been looked at, apart from a few messages printed to work out the format",
 )
 
+STOCK_OPTIONS = dict(
+    data="Two free samples from ORATS: the best bid and ask of every US stock option 14 minutes before the close on 3 January 2024, and of AAPL's options every minute of 1 October 2026",
+    symbols="The 31 symbols other than SPY whose recorded days the app can replay, those of them that have options in the sample",
+    contracts="The twelve choices the app offers, each as a call and as a put: the expiry nearest to 7, 30, 60 and 90 days, and the listed strike nearest to the money or 2% to either side of it. "
+              "Contracts without a bid are left out and counted",
+    tests=dict(
+        others=dict(claim="Practice orders charge at least the real spread on other stocks' options", measure="The app's assumption, 2% of the price and at least 2 cents, against the real spread",
+                    passes="at least the real spread for 90% of the contracts"),
+        others_dearer=dict(claim="On other stocks too, acting on a short signal costs more with options than with shares",
+                           measure="Getting in and out of one contract, spread and IBKR Canada's fees, against buying and selling delta times 100 shares at a spread of 1 cent or 0.02% of the price, whichever is more, and share fees",
+                           passes="for 90% of the contracts"),
+        still=dict(claim="The spreads measured in January 2024 still cover AAPL's options in October 2026", measure="The new assumption for AAPL against the real spread in the median minute, 9:45 to 15:55",
+                   passes="at least the real spread for 90% of the contracts"),
+    ),
+    decides="If the first test fails, each of the 31 gets its own assumption: the share of the price, in whole percents, that covers 90% of its contracts, and at least the smallest spread seen. "
+            "Any other stock gets the share that covers 90% of the contracts of all 31. If the third fails, the app says that these costs may be too low.",
+    changed="22 December 2026 at 03:09, after the results: ORATS does not say whether its quotes are the best across all exchanges. SPY's agree with the national best quotes in the sample above. "
+            "AAPL's assumption takes the wider of its two days, which this plan did not foresee",
+    added="22 December 2026 at 03:05 New York time, before either file was downloaded. I knew the first file's column names and nothing of its numbers",
+)
+
 CRYPTO = dict(
     data="Kraken's public order books and trades, live and without an account. The slopes were fitted on 00:38 to 01:18 New York time on 22 December 2026 and stay fixed.",
     pressure=dict(claim="More money waiting to buy than to sell in the ten best prices means the price rises over the next 5 seconds",
@@ -136,4 +157,4 @@ OTHER = dict(
 
 
 def digest():
-    return hashlib.sha256(json.dumps([EXPLORE, HELD, FUNDS, WARM, TICKS, NASDAQ, NBBO, OLD, OPTIONS, CRYPTO, OTHER], sort_keys=True).encode()).hexdigest()[:12]
+    return hashlib.sha256(json.dumps([EXPLORE, HELD, FUNDS, WARM, TICKS, NASDAQ, NBBO, OLD, OPTIONS, STOCK_OPTIONS, CRYPTO, OTHER], sort_keys=True).encode()).hexdigest()[:12]

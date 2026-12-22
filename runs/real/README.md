@@ -56,6 +56,14 @@ Each claim and what would count as passing was written in `northbook/real/plan.p
 | Practice orders charge at least the real spread on SPY options | For 10 of 12 choices. At worst they charged 22 cents where the real spread was 28 cents, but for 12 of 18 contracts more than twice the real one | Failed |
 | Acting on a short signal costs more with SPY options than with the same exposure in shares | For 12 of 12 choices, and typically 3.8 times as much: $7.20 in and out against $2.15 | Passed |
 
+**What options on other stocks cost to trade.** Quotes sampled by ORATS for 744 calls and puts on 31 stocks and funds near the close of 3 January 2024, and for AAPL's all through 1 October 2026. ORATS does not say which exchanges they cover, but SPY's agree with the national best quotes above. The app's practice orders now charge what those days showed, and for AAPL the wider of the two, which the plan had not foreseen.
+
+| Claim | Result | |
+|---|---|---|
+| Practice orders charge at least the real spread on other stocks' options | For 44% of them. The typical real spread was 10 cents, 2.8% of the price | Failed |
+| On other stocks too, acting on a short signal costs more with options than with shares | For 99.6% of them, and typically 4.5 times as much: $12.20 in and out against $2.26 | Passed |
+| The spreads measured in January 2024 still cover AAPL's options in October 2026 | For 3 of 24 contracts. AAPL's typical spread was 30 cents, 3.0% of the price, against 1.1% in 2024 | Failed |
+
 **Daily ideas on prices from before the first study.** US shares, industries, Treasuries and currencies, 1929 to 2005, after costs of 0.03% a trade. Trading cost many times that before 1975, so this tests the ideas and not what anyone earned.
 
 | Claim | Result | |
