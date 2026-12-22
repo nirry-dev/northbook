@@ -146,6 +146,8 @@ Everything above runs on a simulated market or on daily prices. `northbook/real`
 | Kraken | Live order books and trades | No, for your own use |
 | IBKR, Tiingo | Daily prices, with an account or a free key | No |
 
+[More free sources](docs/free-market-data.md), with what their terms allow.
+
 The data that may be passed on is on the [research branch](https://github.com/nirry-dev/northbook/tree/research/market-data-2026-12-22/data/open). Data provided for free by IEX. By accessing or using IEX Historical Data, you agree to the [IEX Historical Data Terms of Use](https://www.iex.io/legal/hist-data-terms).
 
 ## Layout
