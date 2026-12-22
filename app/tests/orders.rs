@@ -2639,8 +2639,10 @@ fn random_trouble_ends_in_agreement() {
             29 => tws(format!("part SPY {n}")),
             30 => tws(if n == 1 { "edit SPY 35".into() } else { "drop SPY".into() }),
             31 => {
-                end("outage off");
-                tws("outage on".into())
+                // After one in three, IBKR serves no prices until it is asked again.
+                let after = if n == 1 { "outage lost" } else { "outage off" };
+                end(after);
+                tws("outage on".into()) + ", then " + after
             }
             32 => {
                 std::thread::spawn(move || ask(port, &format!("hang {n}")));
