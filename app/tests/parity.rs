@@ -2,7 +2,7 @@
 
 use northbook::engine::{Engine, Maker};
 use northbook::exec::{self, Plan};
-use northbook::lab::Lab;
+use northbook::lab::{Judge, Lab};
 use northbook::models::schedule;
 use northbook::rules::Fees;
 use northbook::sim::{Shock, Sim};
@@ -164,9 +164,62 @@ fn a_trade_far_from_the_quote_is_left_out() {
     assert!(all(&clean).iter().any(|a| *a != 0.0));
 }
 
+/// The lab with each day's returns, or none where they have not been made.
+fn daily() -> Option<Lab> {
+    let f = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../data/returns.bin");
+    if !f.exists() {
+        println!("skipped: data/returns.bin is made from your own prices, see the README");
+        return None;
+    }
+    let l = Lab::load(Some(&f));
+    assert!(l.daily, "data/returns.bin does not belong to app/assets/lab.json");
+    Some(l)
+}
+
 #[test]
 fn official_rules_give_the_registered_verdicts() {
-    let l = Lab::load();
+    // Without the returns the lab's own results stand in for them.
+    let bare = Lab::load(None);
+    assert!(!bare.daily && bare.curve(0, &bare.official()).is_empty());
+    registered(&bare);
+    assert!(bare.judge(&Judge { luck: 0.5, regimes: 0, pbo: 1.0, ..bare.official() }).rows.iter().filter(|r| r.pass).count() > 1);
+    if let Some(l) = daily() {
+        registered(&l);
+    }
+}
+
+#[test]
+fn the_finding_counts_the_verdicts() {
+    let mut l = Lab::load(None);
+    let say = |l: &mut Lab, v: [&str; 3]| {
+        let vault = l.ideas.iter().find_map(|i| i.official.vault.clone());
+        for (i, v) in l.ideas.iter_mut().zip(v.into_iter().chain(std::iter::repeat("rejected"))) {
+            (i.official.verdict, i.official.vault) = (v.into(), if v == "rejected" { None } else { vault.clone() });
+        }
+        for i in l.ideas.iter_mut().skip(3) {
+            (i.official.verdict, i.official.vault) = ("rejected".into(), None);
+        }
+        l.finding()
+    };
+    assert_eq!(l.finding(), "One of 31 ideas passed research. None survived the held-back years.");
+    assert_eq!(say(&mut l, ["failed vault", "accepted", "failed vault"]), "3 of 31 ideas passed research. One survived the held-back years.");
+    assert_eq!(say(&mut l, ["accepted", "rejected", "accepted"]), "2 of 31 ideas passed research. 2 survived the held-back years.");
+    assert_eq!(say(&mut l, ["rejected"; 3]), "None of 31 ideas passed research.");
+}
+
+#[test]
+fn returns_of_another_run_are_not_used() {
+    let Some(l) = daily() else { return };
+    let n = 8 * (l.dates.len() + l.ideas.iter().map(|i| 2 * i.days).sum::<usize>()) + l.split - l.start;
+    let f = std::env::temp_dir().join(format!("northbook-returns-{}.bin", std::process::id()));
+    for size in [n, n - 1, 0] {
+        std::fs::write(&f, vec![0u8; size]).unwrap();
+        assert!(!Lab::load(Some(&f)).daily, "{size}");
+    }
+    std::fs::remove_file(f).unwrap();
+}
+
+fn registered(l: &Lab) {
     let v = l.judge(&l.official());
     for (r, i) in v.rows.iter().zip(&l.ideas) {
         let o = &i.official;
@@ -181,7 +234,7 @@ fn official_rules_give_the_registered_verdicts() {
 
 #[test]
 fn held_back_years_are_only_there_for_ideas_that_passed() {
-    let l = Lab::load();
+    let Some(l) = daily() else { return };
     for i in &l.ideas {
         assert_eq!(i.days > l.split, i.official.vault.is_some(), "{}", i.id);
         assert_eq!(i.gross.len(), i.days);
@@ -200,7 +253,7 @@ fn schedule_matches() {
 
 #[test]
 fn execution_study_matches() {
-    let l = Lab::load();
+    let l = Lab::load(None);
     let e = &l.exec;
     for (shock, want) in [(false, &e.normal), (true, &e.shock)] {
         let (tx, rx) = std::sync::mpsc::channel();

@@ -57,7 +57,7 @@ pub fn show(ui: &mut Ui, l: &Lab, s: &mut Ideas) {
             let own = s.judge != l.official();
             ui.label(head(
                 match (own, n) {
-                    (false, _) => "One of 31 ideas passed research. None survived the held-back years.".to_string(),
+                    (false, _) => l.finding(),
                     (true, 0) => "No idea passes your rules.".into(),
                     (true, 1) => "One of 31 ideas passes your rules.".into(),
                     (true, n) => format!("{n} of 31 ideas pass your rules."),
@@ -89,12 +89,17 @@ fn controls(ui: &mut Ui, l: &Lab, s: &mut Ideas, v: &Verdict) {
         });
     });
     ui.label(small("The lab registered these rules, then changed the luck test after its first results. Change them and see which verdicts hold."));
+    if !l.daily {
+        ui.label(small("Costs, hedge and years are locked. They need each day's returns, and the prices behind those may not be passed on. The README says how to make your own."));
+    }
     ui.add_space(4.0);
-    knob(ui, "Trading costs", format!("{}×", num(j.costs, 2)), "1× is IBKR Canada's price list plus half the bid-ask gap", Slider::new(&mut j.costs, 0.0..=3.0).step_by(0.05));
-    ui.label("Market exposure removed by");
-    choose(ui, &mut j.hedge, &Hedge::ALL.map(|h| (h, h.name())));
-    ui.add_enabled_ui(j.hedge != Hedge::None, |ui| {
-        knob(ui, "Yearly cost of that hedge", pct(j.carry, 1), "The lab charged nothing for holding the hedge. A real one costs borrowing or fund fees", Slider::new(&mut j.carry, 0.0..=0.03).step_by(0.001));
+    ui.add_enabled_ui(l.daily, |ui| {
+        knob(ui, "Trading costs", format!("{}×", num(j.costs, 2)), "1× is IBKR Canada's price list plus half the bid-ask gap", Slider::new(&mut j.costs, 0.0..=3.0).step_by(0.05));
+        ui.label("Market exposure removed by");
+        choose(ui, &mut j.hedge, &Hedge::ALL.map(|h| (h, h.name())));
+        ui.add_enabled_ui(j.hedge != Hedge::None, |ui| {
+            knob(ui, "Yearly cost of that hedge", pct(j.carry, 1), "The lab charged nothing for holding the hedge. A real one costs borrowing or fund fees", Slider::new(&mut j.carry, 0.0..=0.03).step_by(0.001));
+        });
     });
     rule(ui);
     knob(ui, "Must beat luck by", pct(j.luck, 0), "Share of worthless-idea searches whose best result this one has to beat", Slider::new(&mut j.luck, 0.5..=0.99).step_by(0.01));
@@ -102,14 +107,16 @@ fn controls(ui: &mut Ui, l: &Lab, s: &mut Ideas, v: &Verdict) {
     choose(ui, &mut j.regimes, &[(0, "0"), (1, "1"), (2, "2"), (3, "3")]);
     ui.add_space(4.0);
     knob(ui, "Overfitting risk allowed", pct(j.pbo, 0), "How often the best idea in one half of the data may land in the bottom half of the other", Slider::new(&mut j.pbo, 0.05..=1.0).step_by(0.05));
-    ui.checkbox(&mut j.winners_only, "Measure it among winners only").on_hover_text("Leaves out ideas that lose money, which are easy to beat");
+    ui.add_enabled(l.daily, Checkbox::new(&mut j.winners_only, "Measure it among winners only")).on_hover_text("Leaves out ideas that lose money, which are easy to beat");
     let c = if v.pbo > j.pbo { RED } else { INK };
     pair(ui, &format!("Risk now, {} ideas", v.pbo_of), pct(v.pbo, 0), c);
     rule(ui);
     let y = |t: usize| l.dates[t.min(l.dates.len() - 1)][..4].to_string();
     let (mut a, mut b) = (j.from, j.to);
-    knob(ui, "Research starts", y(a), "Drop early years", Slider::new(&mut a, l.start..=l.split - 756).step_by(21.0));
-    knob(ui, "Research ends", y(b - 1), "Drop late years. The held-back years after 2021 cannot be added", Slider::new(&mut b, l.start + 756..=l.split).step_by(21.0));
+    ui.add_enabled_ui(l.daily, |ui| {
+        knob(ui, "Research starts", y(a), "Drop early years", Slider::new(&mut a, l.start..=l.split - 756).step_by(21.0));
+        knob(ui, "Research ends", y(b - 1), "Drop late years. The held-back years after 2021 cannot be added", Slider::new(&mut b, l.start + 756..=l.split).step_by(21.0));
+    });
     if a != j.from {
         b = b.max(a + 756);
     } else if b != j.to {
@@ -270,45 +277,49 @@ fn detail(ui: &mut Ui, l: &Lab, s: &mut Ideas, v: &Verdict) {
     ui.label(small(format!("{}. {}", d.family, d.model)));
     ui.add_space(2.0);
     let own = j != l.official();
-    let xs = |t: usize| year(l, t);
-    let y = span(mine.iter().map(|q| &q.1).chain(if own { reg.iter() } else { [].iter() }.map(|q| &q.1)), 0.08);
-    let h = (ui.available_height() - 198.0).clamp(120.0, 330.0);
-    let end = if d.official.vault.is_some() { l.dates.len() - 1 } else { l.split };
-    let g = plot(ui, vec2(ui.available_width(), h), [46.0, 6.0, 22.0, 24.0], (xs(l.start), xs(end)), y, &format!("Growth of {}", d.claim));
-    g.grid_y(4, |v| pct(v, 0));
-    g.grid_x(&ticks(g.x.0, g.x.1, 6), |v| num(v, 0).replace(',', ""));
-    g.hline(0.0, EDGE);
-    if j.from > l.start {
-        g.c.rect_filled(Rect::from_x_y_ranges(g.r.left()..=g.sx(xs(j.from)), g.r.y_range()), 0.0, fade(BG, 0.6));
-    }
-    if own {
-        g.line(reg.iter().map(|q| (xs(q.0), q.1)), DIM, 1.4);
-    }
-    g.line(mine.iter().filter(|q| q.0 <= l.split).map(|q| (xs(q.0), q.1)), TEAL, 1.8);
-    g.line(mine.iter().filter(|q| q.0 + 5 >= l.split).map(|q| (xs(q.0), q.1)), RED, 1.8);
-    let mut names = vec![("Your rules", TEAL)];
-    if own {
-        names.push(("As registered", DIM));
-    }
-    if d.official.vault.is_some() {
-        g.vline(xs(l.split), DIM);
-        names.push(("Held-back years", RED));
-    }
-    let mut x = g.resp.rect.left();
-    for (n, c) in names {
-        g.p.hline(x..=x + 13.0, g.resp.rect.top() + 9.0, Stroke::new(3.0, c));
-        x = g.p.text(pos2(x + 18.0, g.resp.rect.top()), Align2::LEFT_TOP, n, body(13.0), INK).right() + 14.0;
-    }
-    if let Some(q) = g.hover() {
-        let near = |c: &Vec<(usize, f64)>| c.iter().copied().min_by(|a, b| (xs(a.0) - q).abs().total_cmp(&(xs(b.0) - q).abs())).unwrap();
-        let (a, b) = (near(mine), near(reg));
-        let mut rows = vec![row(&l.dates[a.0], "".into(), Color32::TRANSPARENT), row("Your rules", pct(a.1, 1), TEAL)];
-        if own {
-            rows.push(row("As registered", pct(b.1, 1), DIM));
+    if l.daily {
+        let xs = |t: usize| year(l, t);
+        let y = span(mine.iter().map(|q| &q.1).chain(if own { reg.iter() } else { [].iter() }.map(|q| &q.1)), 0.08);
+        let h = (ui.available_height() - 198.0).clamp(120.0, 330.0);
+        let end = if d.official.vault.is_some() { l.dates.len() - 1 } else { l.split };
+        let g = plot(ui, vec2(ui.available_width(), h), [46.0, 6.0, 22.0, 24.0], (xs(l.start), xs(end)), y, &format!("Growth of {}", d.claim));
+        g.grid_y(4, |v| pct(v, 0));
+        g.grid_x(&ticks(g.x.0, g.x.1, 6), |v| num(v, 0).replace(',', ""));
+        g.hline(0.0, EDGE);
+        if j.from > l.start {
+            g.c.rect_filled(Rect::from_x_y_ranges(g.r.left()..=g.sx(xs(j.from)), g.r.y_range()), 0.0, fade(BG, 0.6));
         }
-        g.tip(xs(a.0), &rows);
+        if own {
+            g.line(reg.iter().map(|q| (xs(q.0), q.1)), DIM, 1.4);
+        }
+        g.line(mine.iter().filter(|q| q.0 <= l.split).map(|q| (xs(q.0), q.1)), TEAL, 1.8);
+        g.line(mine.iter().filter(|q| q.0 + 5 >= l.split).map(|q| (xs(q.0), q.1)), RED, 1.8);
+        let mut names = vec![("Your rules", TEAL)];
+        if own {
+            names.push(("As registered", DIM));
+        }
+        if d.official.vault.is_some() {
+            g.vline(xs(l.split), DIM);
+            names.push(("Held-back years", RED));
+        }
+        let mut x = g.resp.rect.left();
+        for (n, c) in names {
+            g.p.hline(x..=x + 13.0, g.resp.rect.top() + 9.0, Stroke::new(3.0, c));
+            x = g.p.text(pos2(x + 18.0, g.resp.rect.top()), Align2::LEFT_TOP, n, body(13.0), INK).right() + 14.0;
+        }
+        if let Some(q) = g.hover() {
+            let near = |c: &Vec<(usize, f64)>| c.iter().copied().min_by(|a, b| (xs(a.0) - q).abs().total_cmp(&(xs(b.0) - q).abs())).unwrap();
+            let (a, b) = (near(mine), near(reg));
+            let mut rows = vec![row(&l.dates[a.0], "".into(), Color32::TRANSPARENT), row("Your rules", pct(a.1, 1), TEAL)];
+            if own {
+                rows.push(row("As registered", pct(b.1, 1), DIM));
+            }
+            g.tip(xs(a.0), &rows);
+        }
+        ui.label(small("Running total of returns, scaled to 10% yearly volatility."));
+    } else {
+        ui.label(small("Its growth over time needs each day's returns, which are not on this computer."));
     }
-    ui.label(small("Running total of returns, scaled to 10% yearly volatility."));
     ui.add_space(4.0);
     pair(ui, "Your verdict", r.why().into(), if r.pass { TEAL } else { INK });
     pair(ui, "Registered verdict", d.official_words().into(), INK);

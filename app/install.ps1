@@ -12,6 +12,10 @@ $open = Get-Process northbook -ErrorAction SilentlyContinue | Where-Object { $_.
 if ($open -and (Test-Path $exe)) { Move-Item $exe (Join-Path $to "northbook.old$(Get-Date -Format yyyyMMddHHmmss).exe") }
 Copy-Item $from $exe -Force
 Copy-Item (Join-Path $PSScriptRoot 'uninstall.ps1') $to -Force
+# Each day's returns, if you have made them from your own prices. The Ideas page needs them to recalculate.
+$returns = Join-Path $PSScriptRoot '..\data\returns.bin'
+$kept = Join-Path $env:LOCALAPPDATA 'Northbook'
+if (Test-Path $returns) { New-Item -ItemType Directory -Force $kept | Out-Null; Copy-Item $returns $kept -Force }
 
 $link = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath('Programs')) 'Northbook.lnk'))
 $link.TargetPath = $exe

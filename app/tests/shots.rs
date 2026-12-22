@@ -49,6 +49,11 @@ fn shots() {
             h.run_steps(3);
             h.hover_at(eframe::egui::pos2(863.0, 295.0));
         }),
+        // The same page as someone sees it who has no daily returns.
+        ("ideas-bare", |h| {
+            tab(h, Tab::Ideas);
+            h.state_mut().ideas.judge.luck = 0.6;
+        }),
         ("connect", |h| h.state_mut().desk.connect = true),
         ("hover", |h| h.hover_at(eframe::egui::pos2(620.0, 330.0))),
         ("m1h", |h| {
@@ -153,7 +158,7 @@ fn shots() {
         for (name, size) in [("small", [1180.0, 760.0]), ("large", [1920.0, 1040.0])] {
             let dir = &dir;
             s.spawn(move || {
-                let mut h = open(size, 7);
+                let (mut h, _dir) = open_daily(size, 7).map_or_else(|| (open(size, 7), None), |(h, d)| (h, Some(d)));
                 run(&mut h, 900.0);
                 h.render().unwrap().save(dir.join(format!("{name}.png"))).unwrap();
             });
@@ -161,7 +166,8 @@ fn shots() {
         for (name, f) in jobs.iter().filter(|j| only.is_empty() || only.split(',').any(|o| o == j.0)) {
             let dir = &dir;
             s.spawn(move || {
-                let mut h = open([1440.0, 900.0], 2082);
+                let daily = if name.ends_with("bare") { None } else { open_daily([1440.0, 900.0], 2082) };
+                let (mut h, _dir) = daily.map_or_else(|| (open([1440.0, 900.0], 2082), None), |(h, d)| (h, Some(d)));
                 run(&mut h, 1500.0);
                 f(&mut h);
                 h.run_steps(3);

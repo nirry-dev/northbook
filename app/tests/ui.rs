@@ -239,8 +239,28 @@ fn every_model_opens_and_closes() {
 }
 
 #[test]
-fn ideas_react_to_the_rules() {
+fn ideas_without_each_days_returns() {
     let mut h = open(SIZE, 1);
+    tab(&mut h, Tab::Ideas);
+    h.get_by_label("One of 31 ideas passed research. None survived the held-back years.");
+    h.get_by(|n| [n.label(), n.value()].into_iter().flatten().any(|l| l.starts_with("Costs, hedge and years are locked.")));
+    let j = h.state().ideas.judge;
+    for l in ["Trading costs", "Yearly cost of that hedge", "Research starts"] {
+        nudge(&mut h, l, Key::ArrowRight, 3);
+    }
+    click(&mut h, "Fixed");
+    click(&mut h, "Measure it among winners only");
+    assert!(h.state().ideas.judge == j);
+    // The pass marks still count.
+    nudge(&mut h, "Must beat luck by", Key::ArrowLeft, 45);
+    h.get_by(|n| [n.label(), n.value()].into_iter().flatten().any(|l| l.ends_with("of 31 ideas pass your rules.")));
+    click(&mut h, "Reset");
+    assert!(h.state().ideas.judge == j);
+}
+
+#[test]
+fn ideas_react_to_the_rules() {
+    let Some((mut h, _dir)) = open_daily(SIZE, 1) else { return };
     tab(&mut h, Tab::Ideas);
     h.get_by_label("One of 31 ideas passed research. None survived the held-back years.");
     assert_eq!(h.state().ideas.tried, 0);

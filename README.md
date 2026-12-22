@@ -21,7 +21,7 @@ This is a research tool, not investment advice.
 | Page | What you can do |
 |---|---|
 | Desk | Run, speed up or shock a simulated market, trade in it, change the market maker and compare it with the defaults, open any of the ten models, connect IBKR prices |
-| Ideas | Change costs, hedge, luck bar and years, and see which of the 31 verdicts hold |
+| Ideas | Change the pass marks and see which of the 31 verdicts hold. Changing costs, hedge and years too takes [one extra step](#daily-returns-for-the-ideas-page) |
 | Execution | Plan the sale of a large position and test it on up to 1,000 simulated days |
 | Costs | Price a trade at IBKR Canada and see which checks would stop an order |
 | Alerts | Set limits that tell you, stop the market maker, pause the market or place a trade |
@@ -67,7 +67,20 @@ Paper fills are IBKR's simulation. They don't show the queue, or what your own o
 
 [Other APIs that take orders](docs/trading-apis.md) from someone in Canada, with sources.
 
-Settings are kept in `%LOCALAPPDATA%\Northbook`. After redoing the research, run `python -m northbook.terminal.export_app` and `python tests/export_parity.py`, then build again.
+Settings are kept in `%LOCALAPPDATA%\Northbook`.
+
+### Daily returns for the Ideas page
+
+To recalculate the ideas with other costs, hedges or years, the app needs the daily returns of SPY and the 31 ideas. They aren't in this repository, because market prices may not be passed on. Make them from your own:
+
+1. [Redo the research](#redo-the-research) with prices from IBKR or Tiingo.
+2. Run these from the main folder. The first writes `data/returns.bin`, which git ignores, and the results that go into the app.
+
+   ```powershell
+   .venv\Scripts\python.exe -m northbook.terminal.export_app
+   .venv\Scripts\python.exe tests\export_parity.py
+   ```
+3. Build the app again and run `install.ps1`, which copies `data/returns.bin` next to the settings.
 
 ## Web page and Python lab
 
@@ -195,4 +208,4 @@ The data that may be passed on is on the [research branch](https://github.com/ni
 
 MIT © Nirry
 
-This covers the code, text and images. It doesn't cover market data. The files on the research branch keep their sources' terms, which are listed beside them. `app/assets/returns.bin` holds daily returns for SPY and the 31 ideas, worked out from Yahoo Finance prices. The daily idea results in `runs`, `site/lab.json` and `app/assets/lab.json` were calculated from the same prices. Check Yahoo's terms before you reuse any of it.
+This covers the code, text and images. It doesn't cover market data. The files on the research branch keep their sources' terms, which are listed beside them. The daily idea results in `runs`, `site/lab.json` and `app/assets/lab.json` were calculated from Yahoo Finance prices. Commits before 22 December 2026 also hold a file of daily returns worked out from them, `app/assets/returns.bin`. Check Yahoo's terms before you reuse any of it.

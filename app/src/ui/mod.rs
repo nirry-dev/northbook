@@ -125,7 +125,7 @@ impl App {
             let c = ctx.clone();
             feed::spawn(world.clone(), move || c.request_repaint_after(Duration::from_millis(25)));
         }
-        let lab = Arc::new(Lab::load());
+        let lab = Arc::new(Lab::load(dir.as_ref().map(|d| d.join("returns.bin")).as_deref()));
         App {
             world, ideas: ideas::Ideas::new(&lab), orders: orders::Page::new(dir, s.capital), lab, tab: s.tab, port: s.port, leaving: false, left: false, saved: s, path, save_at: None, desk: Default::default(), exec: Default::default(), costs: Default::default(),
             alerts: alerts::Alerts { only: false }, seen: 0, told: 0,
