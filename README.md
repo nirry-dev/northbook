@@ -39,6 +39,7 @@ powershell -ExecutionPolicy Bypass -File install.ps1      # installs for this us
 cargo test                                                # parity with the Python lab, then every control
 cargo test --test feed -- --ignored                       # IBKR prices from the stand-in gateway, about 35 s
 cargo test --test orders -- --ignored                     # shares and options ordered from the stand-in gateway, about a minute
+$env:SEED = 7; cargo test --test orders random -- --ignored    # one of those again: random signals and trouble, any number
 cargo test --test shots -- --ignored                      # pictures of every page, in target\shots
 target\release\northbook.exe 2082                         # replay one simulated day by number
 ```
