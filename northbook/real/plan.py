@@ -67,7 +67,7 @@ NBBO = dict(
     rule="Measures and pass marks are those of TICKS, with SPY's slopes fitted on Nasdaq's two explored days. Nothing is fitted or looked at on these days before the one scoring run.",
     left_out="The market maker, which needs the trades of the exchange it quotes on.",
     decides="The app keeps its option to wait up to a minute only if the saving passes here. This replaces the rule in NASDAQ.",
-    added="22 December 2026 at 01:57 New York time. Of the days in NASDAQ only 8 December had been scored, and of these files only the first lines had been read.",
+    added="22 December 2026 at 01:55 New York time. Of the days in NASDAQ only 8 December had been scored, and of these files only the first lines had been read.",
 )
 
 OLD = dict(
@@ -81,6 +81,22 @@ OLD = dict(
     cost="3 basis points of every dollar traded, about what the first study charged. Real costs before 1975 were many times that.",
     passes="Newey-West t-statistic above 2.8 after costs and the hedge, which luck would give the best of 19 ideas about 1 time in 20, and a positive result in at least two of three equal eras",
     known="Published studies found trend, turn-of-month and volatility effects in data that overlap these years. A pass checks an old finding. It is not a discovery.",
+)
+
+OPTIONS = dict(
+    day="20240205",
+    data="The best bid and ask of all US options exchanges for every SPY option at the start of each minute, 9:45 to 15:55 on 5 February 2024 (a Nasdaq Smart Options sample)",
+    contracts="The twelve the app offers: the expiry nearest to 7, 30, 60 and 90 days, and the strike nearest to the money or 2% to either side of it, a call for a buy and a put for a sell",
+    check="Calls and puts at the strikes nearest the money must agree on one SPY price, to within 0.05% in the median minute, and that price must stay inside the day's range",
+    tests=dict(
+        practice=dict(claim="Practice orders charge at least the real spread on SPY options", measure="The app's assumption, a spread of 2% of the price and at least 2 cents, against the median real spread of each contract",
+                      passes="at least the real spread for all twelve"),
+        dearer=dict(claim="Acting on a short signal costs more with SPY options than with the same exposure in shares",
+                    measure="Getting in and out of one contract, spread and IBKR Canada's fees, against buying and selling delta times 100 shares at a one-cent spread and share fees, in the median minute",
+                    passes="for all twelve"),
+    ),
+    decides="If the practice test fails, or the assumption is more than twice the real spread for most contracts, the app's assumption for SPY changes to the measured one.",
+    added="22 December 2026 at 01:59 New York time, before any option price had been looked at, apart from a few messages printed to work out the format",
 )
 
 CRYPTO = dict(
@@ -119,4 +135,4 @@ OTHER = dict(
 
 
 def digest():
-    return hashlib.sha256(json.dumps([EXPLORE, HELD, FUNDS, WARM, TICKS, NASDAQ, NBBO, OLD, CRYPTO, OTHER], sort_keys=True).encode()).hexdigest()[:12]
+    return hashlib.sha256(json.dumps([EXPLORE, HELD, FUNDS, WARM, TICKS, NASDAQ, NBBO, OLD, OPTIONS, CRYPTO, OTHER], sort_keys=True).encode()).hexdigest()[:12]
