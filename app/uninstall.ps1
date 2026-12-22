@@ -6,7 +6,7 @@ if (Get-Process northbook -ErrorAction SilentlyContinue | Where-Object { $_.Path
     Start-Sleep 4
     exit 1
 }
-$files = @((Join-Path ([Environment]::GetFolderPath('Programs')) 'Northbook.lnk'), "$to\northbook.exe", "$to\uninstall.ps1", "$data\settings.json", "$data\crash.txt")
+$files = @((Join-Path ([Environment]::GetFolderPath('Programs')) 'Northbook.lnk'), "$to\northbook.exe", "$to\uninstall.ps1", "$data\settings.json", "$data\returns.bin", "$data\crash.txt")
 $files += Get-ChildItem $to -Filter 'northbook.old*.exe' -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }
 foreach ($f in $files) { if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f } }
 foreach ($d in $to, $data) { if ((Test-Path -LiteralPath $d) -and -not (Get-ChildItem -LiteralPath $d -Force)) { Remove-Item -LiteralPath $d } }
