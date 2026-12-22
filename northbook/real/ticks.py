@@ -5,6 +5,9 @@
   python -m northbook.real.ticks --explore
   python -m northbook.real.ticks                 the held-back days, once the plan is committed
   the last two with --nasdaq for the days from Nasdaq, and the last with --nbbo for the national prices
+  python -m northbook.real.ticks --after         the national days again from data/replay_after. Their test had shown that a trade
+                                                 reported far from the market could upset the forecast, so the app now leaves
+                                                 those out. The days had been seen by then, so this is a check and not a test
 """
 import argparse
 import json
@@ -22,8 +25,9 @@ FEE = 0.65                                              # cents a share to take,
 SALE = 0.00206                                          # percent of the price on sales, plus 0.0195 cents a share
 
 
-def day(sym, d, folder=REPLAY):
+def day(sym, d, folder=None):
     """One replayed fund-day as columns of doubles, or None if it is not there."""
+    folder = folder or REPLAY
     f = folder / f"{sym}_{d}.f32"
     if not f.exists():
         return None
@@ -200,12 +204,29 @@ def score(days, tuned=None, explore=plan.EXPLORE, national=False):
     return res, table
 
 
+def waits(days):
+    """What waiting saved on each fund, and on SPY, which the tests only use as a leader."""
+    out = {}
+    for f in (*plan.FUNDS, "SPY"):
+        rows = []
+        for d in days:
+            for buy in (True, False):
+                s, saved, _ = timed(day(f, d), buy)
+                rows += [(d, a, v, 1.0) for a, v in zip(s, saved)]
+        out[f] = bound(rows)
+    return out
+
+
 def main():
     a = argparse.ArgumentParser()
     a.add_argument("--explore", action="store_true")
     a.add_argument("--nasdaq", action="store_true")
     a.add_argument("--nbbo", action="store_true")
+    a.add_argument("--after", action="store_true")
     a = a.parse_args()
+    if a.after:
+        global REPLAY
+        a.nbbo, REPLAY = True, REPLAY.with_name("replay_after")
     if a.explore and a.nbbo:
         raise SystemExit("The national days are for the one scoring run only")
     explore, held = (plan.NASDAQ["explore"], plan.NBBO["days"] if a.nbbo else plan.NASDAQ["held"]) if a.nasdaq or a.nbbo else (plan.EXPLORE, plan.HELD)
@@ -214,11 +235,13 @@ def main():
     if a.nbbo:
         res = {k: res[k] for k in plan.NBBO["tests"]}
         table = {f: [{k: v for k, v in x.items() if k not in ("net", "fees", "fills")} for x in t] for f, t in table.items()}
+    if a.after:
+        res["waits"] = waits(days)
     for k, v in res.items():
         print(f"{k:12}", json.dumps({x: round(y, 4) if isinstance(y, float) else y for x, y in v.items()}))
     if not a.explore:
         OUT.mkdir(parents=True, exist_ok=True)
-        (OUT / ("nbbo.json" if a.nbbo else "nasdaq.json" if a.nasdaq else "ticks.json")).write_text(json.dumps(dict(plan=plan.digest(), days=[d for d in days if day("SPY", d)], results=res, funds=table), indent=1))
+        (OUT / ("nbbo_after.json" if a.after else "nbbo.json" if a.nbbo else "nasdaq.json" if a.nasdaq else "ticks.json")).write_text(json.dumps(dict(plan=plan.digest(), days=[d for d in days if day("SPY", d)], results=res, funds=table), indent=1))
 
 
 if __name__ == "__main__":

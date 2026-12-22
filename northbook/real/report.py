@@ -35,7 +35,12 @@ def money(v):
 
 
 def share(v, n=1):
-    return f"{100 * v:.{n}f}%"
+    return f"{round(100 * v, n) + 0:.{n}f}%".replace("-", "−")
+
+
+def between(lo, hi, f):
+    a, b = f(lo), f(hi)
+    return a if a == b else f"{a} to {b}"
 
 
 def ticks(d, title="The desk's models on recorded US quotes", source="every quote and trade on the IEX exchange", outside="prices outside IEX"):
@@ -43,25 +48,29 @@ def ticks(d, title="The desk's models on recorded US quotes", source="every quot
     c = lambda k: T[k]["claim"].replace("prices outside IEX", outside)
     p = R["pays"]
     flow = lambda k: [v[0] for v in R[k]["days"].values()]
-    many = lambda k: f"Typically {share(min(flow(k)), 0 if k == 'flow_now' else 1)} to {share(max(flow(k)), 0 if k == 'flow_now' else 1)} of it, by day"
+    many = lambda k: f"Typically {between(min(flow(k)), max(flow(k)), lambda v: share(v, 0 if k == 'flow_now' else 1))} of it, by day"
     cents = lambda r: f"{abs(r['mean']):.1f} cents a share {'lost' if r['mean'] < 0 else 'made'} on each of {p['trades']} trades" if p["trades"] else "The forecast was never larger than the cost, so it made no trades"
     day = lambda k: f"It {money(R[k]['mean'])} a fund a day, between ${R[k]['low']:,.0f} and ${R[k]['high']:,.0f}".replace("$-", "−$")
-    r2 = lambda k: f"It explains {share(R[k]['mean'])} of the moves, between {share(R[k]['low'])} and {share(R[k]['high'])}"
+    r2 = lambda k: (f"It explains {share(R[k]['mean'])} of the moves, between {share(R[k]['low'])} and {share(R[k]['high'])}" if R[k]["mean"] > 0 else
+                    f"No. Following it would have been {share(-R[k]['mean'])} worse than expecting no change")
+
+    def saved(k):
+        r = R[k]
+        if r["low"] <= 0 <= r["high"]:
+            return f"Nothing that can be measured on {r['orders']:,} orders: between {-r['low']:.2f} cents a share lost and {r['high']:.2f} saved"
+        return f"It {'saved' if r['mean'] > 0 else 'cost'} {abs(r['mean']):.2f} cents a share on {r['orders']:,} orders, between {two(r['low'])} and {two(r['high'])}"
     more = lambda k: f"A difference of ${R[k]['mean']:,.0f} a fund a day, between ${R[k]['low']:,.0f} and ${R[k]['high']:,.0f}".replace("$-", "−$")
     pick = plan.TICKS["tuned_pick"]
     days = [dt.datetime.strptime(x, "%Y%m%d") for x in d["days"]]
     rows = [
-        row(c("skill"), r2("skill") if R["skill"]["mean"] > 0 else f"No. Following it would have been {share(-R['skill']['mean'])} worse than expecting no change", R["skill"]["passes"], R["skill"]),
+        row(c("skill"), r2("skill"), R["skill"]["passes"], R["skill"]),
         row(c("pays"), cents(p), p["passes"], p if p["trades"] else None),
-        row(c("timing"), f"It saved {R['timing']['mean']:.2f} cents a share, between {R['timing']['low']:.2f} and {R['timing']['high']:.2f}, for a wait of {R['timing']['waits']:.0f} seconds"
-            if R["timing"]["mean"] > 0 else f"It cost {-R['timing']['mean']:.2f} cents a share", R["timing"]["passes"], R["timing"]),
+        row(c("timing"), f"{saved('timing')}, for a wait of {R['timing']['waits']:.0f} seconds", R["timing"]["passes"], R["timing"]),
         row(c("flow_now"), many("flow_now"), R["flow_now"]["passes"]),
         row(c("flow_next"), many("flow_next"), R["flow_next"]["passes"]),
         row(c("lead"), r2("lead"), R["lead"]["passes"], R["lead"])]
     if "skill_mid" in R:
-        rows[3:3] = [row(c("skill_mid"), f"{r2('skill_mid')}, between midpoint trades" if R["skill_mid"]["mean"] > 0 else f"No. Following it would have been {share(-R['skill_mid']['mean'])} worse than expecting no change", R["skill_mid"]["passes"], R["skill_mid"]),
-        row(c("timing_mid"), f"{abs(R['timing_mid']['mean']):.2f} cents a share {'saved' if R['timing_mid']['mean'] > 0 else 'lost'}, between {two(R['timing_mid']['low'])} and {two(R['timing_mid']['high'])}, on {R['timing_mid']['orders']:,} orders",
-            R["timing_mid"]["passes"], R["timing_mid"])]
+        rows[3:3] = [row(c("skill_mid"), r2("skill_mid"), R["skill_mid"]["passes"], R["skill_mid"]), row(c("timing_mid"), saved("timing_mid"), R["timing_mid"]["passes"], R["timing_mid"])]
     if "maker" in R:
         rows += [row(c("maker"), day("maker"), R["maker"]["passes"], R["maker"]),
         row(c("maker_gross"), day("maker_gross"), R["maker_gross"]["passes"], R["maker_gross"]),
@@ -76,7 +85,19 @@ def nasdaq(d):
 
 
 def nbbo(d):
-    return ticks(d, "The forecast at the best prices in the country", "the best quotes and all trades of every US exchange")
+    s, x = ticks(d, "The forecast at the best prices in the country", "the best quotes and all trades of every US exchange"), got("nbbo_after")
+    if x:
+        k = x["results"]["skill"]
+        s["data"] += (f". Trades reported far from the market's price upset the forecast, so the app now leaves them out. On the same days it then explains {share(k['mean'])} of the moves, "
+                      f"between {share(k['low'])} and {share(k['high'])}. That was measured after the test, so it doesn't count")
+    return s
+
+
+def waiting():
+    """What the Orders page says beside the choice to wait."""
+    t, w = got("nbbo")["results"]["timing"], got("nbbo_after")["results"]["waits"]
+    none = [f for f in sorted(w, key=lambda f: f != "SPY") if w[f]["low"] <= 0]
+    return f"On two recorded days at the best US prices it saved {t['mean']:.2f} cents a share, averaged over {len(plan.FUNDS)} funds" + (f". On {' and '.join(none)} it saved nothing that can be measured" if none else "")
 
 
 def old(d):
@@ -89,7 +110,7 @@ def old(d):
         rows.append(row(claim, f"{f'{n} of {len(x)} versions passed. Best Sharpe' if len(x) > 1 else 'Sharpe'} {s}, against {since} since 2009", n > len(x) / 2,
                         dict(low=best["sharpe"] * (1 - 1.645 / abs(best["t"])) if best["sharpe"] > 0 else best["sharpe"] * (1 + 1.645 / abs(best["t"])), mean=best["sharpe"],
                              high=best["sharpe"] * (1 + 1.645 / abs(best["t"])) if best["sharpe"] > 0 else best["sharpe"] * (1 - 1.645 / abs(best["t"])))))
-    return dict(title="Daily ideas on prices from before the first study", data=f"US shares, industries, Treasuries and currencies, {d['first'][:4]} to {d['last'][:4]}, after costs of 0.03% a trade", rows=rows)
+    return dict(title="Daily ideas on prices from before the first study", data=f"US shares, industries, Treasuries and currencies, {d['first'][:4]} to {d['last'][:4]}, after costs of 0.03% a trade. Trading cost many times that before 1975, so this tests the ideas and not what anyone earned", rows=rows)
 
 
 def other(d):
@@ -106,7 +127,7 @@ def options(d):
     T, p, q = plan.OPTIONS["tests"], d["results"]["practice"], d["results"]["dearer"]
     cents = lambda v: f"{100 * v:.0f} cents"
     day = dt.datetime.strptime(d["day"], "%Y%m%d")
-    return dict(title="What SPY options really cost to trade", data=f"The best quotes of every US options exchange on one day, {day.day} {day:%B %Y}: {p['contracts']} calls and puts for the {p['of']} choices the app offers", rows=[
+    return dict(title="What SPY options really cost to trade", data=f"The best quotes of every US options exchange on one day, {day.day} {day:%B %Y}: {p['contracts']} calls and puts for the {p['of']} choices the app offers. The app's practice orders have charged SPY options what this day showed since", rows=[
         row(T["practice"]["claim"], f"For {p['choices']} of {p['of']} choices. At worst they charged {cents(p['worst']['assumed'])} where the real spread was {cents(p['worst']['spread'])}, but for {p['too_wide']} of {p['contracts']} contracts more than twice the real one", p["passes"]),
         row(T["dearer"]["claim"], f"For {q['choices']} of {q['of']} choices, and typically {q['times']:.1f} times as much: ${q['option']:.2f} in and out against ${q['shares']:.2f}", q["passes"])])
 
@@ -131,6 +152,7 @@ def build():
         for r in s["rows"]:
             r["claim"] = r["claim"][0].upper() + r["claim"][1:]
     out["ideas"] = {i["id"]: {k: i[k] for k in ("sharpe", "low", "high", "passes")} for i in got("old")["ideas"]}
+    out["waiting"] = waiting()
     out["years"] = [got("old")["first"][:4], got("old")["last"][:4]]
     return out
 

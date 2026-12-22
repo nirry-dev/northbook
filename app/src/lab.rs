@@ -35,6 +35,8 @@ pub struct Real {
     /// How each daily idea did on prices from before the first study.
     pub ideas: BTreeMap<String, Older>,
     pub years: [String; 2],
+    /// What waiting for the forecast did on recorded days.
+    pub waiting: String,
 }
 
 #[derive(Deserialize, Clone, Debug)]

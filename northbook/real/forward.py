@@ -7,9 +7,13 @@
 
 Orders fill at IEX's first trade of the day, which can differ from the official opening price, and are held until the
 next recorded day's. IEX's prices leave out dividends, so a fund that pays one looks worse to an owner than it was.
+
+The orders are worked out from a price history that may not be passed on. So git keeps only the fingerprint of each day's
+file, in runs/forward/SHA256SUMS, which fixes the orders without showing them. Scoring checks the file against it.
 """
 import argparse
 import datetime as dt
+import hashlib
 import json
 from zoneinfo import ZoneInfo
 import pandas as pd
@@ -19,7 +23,16 @@ from ..lab.daily import HALF
 from ..lab.prices import ROOT, UNIVERSE
 
 BOOK = ROOT / "runs" / "forward"
+SUMS = BOOK / "SHA256SUMS"
 NY = ZoneInfo("America/New_York")
+
+
+def fingerprint(f):
+    return hashlib.sha256(f.read_bytes()).hexdigest()
+
+
+def recorded():
+    return dict(reversed(line.split()) for line in SUMS.read_text().splitlines()) if SUMS.exists() else {}
 
 
 def write():
@@ -31,6 +44,7 @@ def write():
     f = BOOK / f"{s['trade_on']}.json"
     BOOK.mkdir(parents=True, exist_ok=True)
     f.write_text(json.dumps(dict(trade_on=s["trade_on"], prices_to=s["asof"], written=now.isoformat(timespec="seconds"), weights={i["id"]: i["weights"] for i in s["ideas"]}), indent=1), newline="\n")
+    SUMS.write_text("".join(f"{h}  {n}\n" for n, h in sorted({**recorded(), f.name: fingerprint(f)}.items())), newline="\n")
     print(f"{f.name}: {len(s['ideas'])} ideas, written {(opens - now).total_seconds() / 3600:.1f} hours before the open")
 
 
@@ -42,6 +56,9 @@ def score():
     if not days:
         print("No day has prices yet.")
         return
+    for f in days:
+        if recorded().get(f.name) != fingerprint(f):
+            raise SystemExit(f"{f.name} is not the file that was recorded before the open")
     half = dict(zip(UNIVERSE, HALF))
     rows, held = [], {}
     for n, f in enumerate(days):

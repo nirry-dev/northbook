@@ -532,7 +532,7 @@ class FakeGateway:
                 now = int(time.time())
                 if trades:
                     px = (pa0[j] if tape.kind[j] == 0 else pb0[j]) / 100
-                    self._send(w, 99, "TickByTickData", reqId=q.reqId, tickType=2, historicalTickLast=dict(
+                    self._send(w, 99, "TickByTickData", reqId=q.reqId, tickType=2 if q.tickType == "AllLast" else 1, historicalTickLast=dict(
                         time=now, price=px, size=str(int(tape.size[j] * LOT)), exchange="ARCA"))
                 else:
                     self._send(w, 99, "TickByTickData", reqId=q.reqId, tickType=3, historicalTickBidAsk=dict(

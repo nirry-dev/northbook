@@ -78,10 +78,13 @@ class Desk:
 
     async def stream(self, symbol, on_quote, on_trade):
         """Live quotes and trades. IBKR stamps ticks to the second, which would destroy the event
-        spacing Hawkes and OFI need, so arrival time on this machine is used instead."""
+        spacing Hawkes and OFI need, so arrival time on this machine is used instead. AllLast would
+        add derivatives, combinations and average prices, which are not trades at this price."""
         c = await self.contract(symbol)
+        heard = asyncio.Event()
 
         def pump(ticker):
+            heard.set()
             now = time.time()
             for k in ticker.tickByTicks:
                 if hasattr(k, "bidPrice"):
@@ -90,8 +93,14 @@ class Desk:
                 elif k.price > 0 and k.size > 0:
                     on_trade(now, k.price, float(k.size))
 
-        for i, kind in enumerate(("BidAsk", "AllLast")):
-            if i:                                   # one new tick stream per instrument per 15 s
+        for i, kind in enumerate(("BidAsk", "Last")):
+            if i:
+                # IBKR allows one new tick stream per instrument per 15 s, counted from when the first request reached it.
+                # The first quote proves that it has. A closed market sends none.
+                try:
+                    await asyncio.wait_for(heard.wait(), 5)
+                except asyncio.TimeoutError:
+                    pass
                 await asyncio.sleep(15.1 * self.pacer.scale)
             ticker = self.ib.reqTickByTickData(c, kind)
             if not i:

@@ -137,6 +137,33 @@ fn engine_matches() {
     assert!(bad.is_empty(), "{} differences\n{}", bad.len(), bad.join("\n"));
 }
 
+/// Block trades agreed elsewhere are reported at prices the market never saw. They must change nothing.
+#[test]
+fn a_trade_far_from_the_quote_is_left_out() {
+    let clean = play(7, 4000.0, |_| ());
+    let mut s = Sim::new(4000.0, 7, 1.0, Shock::NONE);
+    let mut e = Engine::new(Maker::default(), vec![], 10000.0);
+    let (mut old, mut next, mut n) = (None, 60.0, 0);
+    while let Some(v) = s.next(None) {
+        let b = old.unwrap_or(v.book);
+        if v.t > next {
+            // 0.11% to 11% away, to either side, as on the recorded days.
+            let far = b.mid() * [0.0011, 0.005, 0.02, 0.11][n % 4];
+            e.trade(v.t, if n % 3 == 0 { b.pb - far } else { b.pa + far }, 5000.0);
+            (next, n) = (next + 7.0, n + 1);
+        }
+        if v.kind <= 1 {
+            e.trade(v.t, if v.kind == 0 { b.pa } else { b.pb }, v.size);
+        }
+        e.quote(v.t, v.book);
+        old = Some(v.book);
+    }
+    assert!(n > 500);
+    let all = |e: &Engine| [e.h.alpha.tail(1000), e.h.level.tail(1000), e.h.flow.tail(1000), e.h.net.tail(1000), e.h.lb.tail(1000)].concat();
+    assert!(all(&clean).iter().zip(&all(&e)).all(|(a, b)| a == b || a.is_nan() && b.is_nan()));
+    assert!(all(&clean).iter().any(|a| *a != 0.0));
+}
+
 #[test]
 fn official_rules_give_the_registered_verdicts() {
     let l = Lab::load();

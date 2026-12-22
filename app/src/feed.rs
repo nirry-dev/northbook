@@ -524,12 +524,14 @@ fn stream(world: &Mutex<World>, port: u16, symbol: &str, stop: &AtomicBool, say:
     let quotes = client.tick_by_tick(&c).bid_ask(IgnoreSize::No).map_err(bad)?;
     let (t0, pace) = (Instant::now(), take(world).pace);
     let clock = || t0.elapsed().as_secs_f64() * pace;
-    let (mut trades, mut begun, mut heard) = (None, false, Instant::now());
+    let (mut trades, mut begun, mut heard) = (None, None::<Instant>, Instant::now());
     let lot = |v: f64| v / 100.0;
     while !stop.load(Relaxed) {
-        // IBKR allows one new tick request for the same stock every 15 seconds.
-        if trades.is_none() && begun && t0.elapsed() > Duration::from_millis(15100) {
-            trades = Some(client.tick_by_tick(&c).all_last().map_err(bad)?);
+        // IBKR allows one new tick request for the same stock every 15 seconds, counted from when the first one reached
+        // it. The first quote proves that it has.
+        if trades.is_none() && begun.is_some_and(|t| t.elapsed() > Duration::from_millis(15100)) {
+            // The all_last stream adds derivatives, combinations and average prices, which are not trades at this price.
+            trades = Some(client.tick_by_tick(&c).last().map_err(bad)?);
         }
         let mut got = false;
         let next_trade = |w: &mut World| -> Result<bool, String> {
@@ -550,7 +552,7 @@ fn stream(world: &Mutex<World>, port: u16, symbol: &str, stop: &AtomicBool, say:
             // is already waiting when that quote is, so trades go first.
             while let Some(item) = quotes.try_next() {
                 let item = item.map_err(bad)?;
-                if begun {
+                if begun.is_some() {
                     while next_trade(&mut w)? {}
                 }
                 if let SubscriptionItem::Data(q) = item {
@@ -558,7 +560,7 @@ fn stream(world: &Mutex<World>, port: u16, symbol: &str, stop: &AtomicBool, say:
                         continue;
                     }
                     let b = Book { pb: 100.0 * q.price_bid, qb: lot(q.size_bid), pa: 100.0 * q.price_ask, qa: lot(q.size_ask) };
-                    if !begun {
+                    if begun.is_none() {
                         w.follow(Source::Ib { symbol: symbol.into(), stand_in }, b.mid());
                         debug_assert!(w.eng.fees_on_sale() == fee_sell(b.mid()));
                         w.tape = None;
@@ -569,14 +571,14 @@ fn stream(world: &Mutex<World>, port: u16, symbol: &str, stop: &AtomicBool, say:
                         w.later.clear();
                         w.over = false;
                         w.eng.say("IBKR", format!("Receiving {symbol} quotes{}", if stand_in { " from the stand-in gateway" } else { "" }));
-                        begun = true;
+                        begun = Some(Instant::now());
                     }
                     w.eng.quote(clock(), b);
                     w.react();
                     got = true;
                 }
             }
-            if begun {
+            if begun.is_some() {
                 while next_trade(&mut w)? {
                     got = true;
                 }
@@ -592,7 +594,7 @@ fn stream(world: &Mutex<World>, port: u16, symbol: &str, stop: &AtomicBool, say:
             wake();
         } else if !client.is_connected() {
             return Err(LOST.into());
-        } else if !begun && heard.elapsed() > Duration::from_secs(20) {
+        } else if begun.is_none() && heard.elapsed() > Duration::from_secs(20) {
             return Err(format!("Connected, but no {symbol} quotes arrived. Check the market is open and the account has US market data"));
         }
         std::thread::sleep(Duration::from_millis(2));

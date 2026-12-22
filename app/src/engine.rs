@@ -20,6 +20,10 @@ const H: usize = 30;
 const MARK: usize = 10;
 pub const PARENT: f64 = 1200.0;
 const KEEP: usize = 7200;
+/// A trade further outside the quote than this share of the price, and than five spreads, was agreed elsewhere or earlier
+/// and is only reported now. On recorded days none of IEX's own 613,000 trades strayed so far, and 20 of Nasdaq's 3.4
+/// million. Of those reported nationwide one in 5,000 did, by up to 9.7%, and would pull the price level and the forecast.
+const FAR: f64 = 0.001;
 pub const REGIMES: [&str; 3] = ["calm", "active", "stress"];
 
 /// Regulatory fees on a sale, ticks a share, at a given price in ticks.
@@ -590,8 +594,11 @@ impl Engine {
     pub fn trade(&mut self, t: f64, px: f64, lots: f64) {
         self.advance(t);
         let Some(b) = self.book else { return };
-        self.sec.px = px;
         let mid = b.mid();
+        if (px - b.pa).max(b.pb - px) > (FAR * mid).max(5.0 * (b.pa - b.pb)) {
+            return;
+        }
+        self.sec.px = px;
         if px == mid {
             return;
         }

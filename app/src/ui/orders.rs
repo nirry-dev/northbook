@@ -4,7 +4,6 @@ use super::Tab;
 use super::costs::number;
 use super::theme::*;
 use crate::daily::{self, Daily};
-use crate::lab::Real;
 use crate::engine::Act;
 use crate::feed::{Source, World};
 use crate::fmt::*;
@@ -25,16 +24,13 @@ pub struct Page {
     lab: Option<PathBuf>,
     said: String,
     busy: Option<Receiver<Result<String, Option<String>>>>,
-    /// What waiting for the forecast did on recorded days.
-    proof: String,
 }
 
 impl Page {
-    pub fn new(dir: Option<PathBuf>, capital: f64, real: &Real) -> Page {
+    pub fn new(dir: Option<PathBuf>, capital: f64) -> Page {
         // Tests have no folder of their own and must not see this computer's files.
         let lab = dir.as_ref().and_then(|_| daily::lab());
-        let proof = real.sections.iter().flat_map(|s| &s.rows).find(|r| r.claim.starts_with("Waiting up to a minute")).map_or(String::new(), |r| format!("On recorded days: {}{}.", r.result[..1].to_lowercase(), &r.result[1..]));
-        let mut p = Page { daily: false, idea: String::new(), capital, ideas: None, dir, lab, said: String::new(), busy: None, proof };
+        let mut p = Page { daily: false, idea: String::new(), capital, ideas: None, dir, lab, said: String::new(), busy: None };
         p.read();
         p
     }
@@ -66,17 +62,27 @@ pub fn colour(s: State) -> Color32 {
     }
 }
 
+/// Whether the same thing has stood in this place long enough for a click to be meant for it. Orders come and go on
+/// their own, so the one under the pointer can change just before a click, or between the two of a double click.
+fn settled(ui: &Ui, place: (&str, usize), what: &str) -> bool {
+    let (id, t) = (Id::unique(("settled", place)), ui.input(|i| i.time));
+    ui.data_mut(|d| {
+        let was = d.get_temp_mut_or_insert_with(id, || (what.to_string(), t));
+        if was.0 != what {
+            *was = (what.to_string(), t);
+        }
+        t - was.1 > 0.7
+    })
+}
+
 /// Send and Skip for one waiting order.
-pub fn answer(ui: &mut Ui, o: &mut Orders, key: &str) {
-    if ui.button("Skip").clicked() {
+pub fn answer(ui: &mut Ui, o: &mut Orders, key: &str, place: (&str, usize)) {
+    let meant = settled(ui, place, key);
+    if ui.button("Skip").clicked() && meant {
         o.cancel(key, "");
     }
     let b = Button::new(RichText::new(if o.route == Route::Hold { "Put in TWS" } else { "Send" }).font(strong(14.5))).stroke(Stroke::new(1.5, TEAL));
-    // The next order takes this one's place, so the second click of a double click must not send it too.
-    let (id, t) = (Id::unique("sent"), ui.input(|i| i.time));
-    let calm = ui.data(|d| d.get_temp::<f64>(id)).is_none_or(|last| t - last > 0.7);
-    if ui.add_enabled(matches!(o.paper, Paper::Live { .. }), b).on_hover_text("To the paper account").on_disabled_hover_text("Connect the paper account first").clicked() && calm {
-        ui.data_mut(|d| d.insert_temp(id, t));
+    if ui.add_enabled(matches!(o.paper, Paper::Live { .. }), b).on_hover_text("To the paper account").on_disabled_hover_text("Connect the paper account first").clicked() && meant {
         o.release(key, o.route == Route::Hold);
     }
 }
@@ -86,7 +92,8 @@ pub fn sentence(o: &Order) -> String {
     if o.limit <= 0.0 { o.words() } else { format!("{} at {} or {}", o.words(), usd(o.limit, 2), if o.buy { "less" } else { "more" }) }
 }
 
-pub fn show(ui: &mut Ui, w: &mut World, s: &mut Page, port: u16) -> Option<Tab> {
+/// `proof` says what waiting for the forecast did on recorded days.
+pub fn show(ui: &mut Ui, w: &mut World, s: &mut Page, port: u16, proof: &str) -> Option<Tab> {
     let mut go = None;
     rail(ui, "orders-rail", |ui| account(ui, &mut w.orders, port));
     CentralPanel::no_frame().show(ui, |ui| {
@@ -107,7 +114,7 @@ pub fn show(ui: &mut Ui, w: &mut World, s: &mut Page, port: u16) -> Option<Tab> 
             ui.add_space(8.0);
             choose(ui, &mut s.daily, &[(false, "Live signals"), (true, "Daily ideas")]);
             ui.add_space(4.0);
-            if s.daily { daily(ui, &mut w.orders, s) } else { go = live(ui, w, &s.proof) }
+            if s.daily { daily(ui, &mut w.orders, s) } else { go = live(ui, w, proof) }
             waiting(ui, &mut w.orders);
             rule(ui);
             record(ui, &mut w.orders);
@@ -141,14 +148,12 @@ fn live(ui: &mut Ui, w: &mut World, proof: &str) -> Option<Tab> {
         }));
     }
     if !w.orders.with.options && w.orders.route != Route::Tell {
-        ui.horizontal(|ui| {
-            ui.checkbox(&mut w.orders.with.wait, "Wait up to a minute for a better moment").on_hover_text("Holds a buy or a sell until the forecast says the price is about to move against it. Closing a position never waits");
-            ui.label(small(match w.later() {
-                Some((1, s)) => format!("One signal is waiting, {s} s at most."),
-                Some((n, s)) => format!("{n} signals are waiting, the first {s} s at most."),
-                None => proof.to_string(),
-            }));
-        });
+        ui.checkbox(&mut w.orders.with.wait, "Wait up to a minute for a better moment").on_hover_text("Holds a buy or a sell until the forecast says the price is about to move against it. Closing a position never waits");
+        ui.label(small(match w.later() {
+            Some((1, s)) => format!("One signal is waiting, {s} s at most."),
+            Some((n, s)) => format!("{n} signals are waiting, the first {s} s at most."),
+            None => format!("{proof}."),
+        }));
     }
     let n = w.eng.rules.iter().filter(|r| r.on && r.act.trades()).count();
     ui.horizontal(|ui| {
@@ -241,11 +246,12 @@ fn waiting(ui: &mut Ui, o: &mut Orders) {
     ui.horizontal(|ui| {
         ui.label(head("Waiting for you", 17.0));
         if list.len() > 1 {
+            let meant = settled(ui, ("all", 0), &format!("{} {}", list.len(), list[0].key));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.button("Skip all").clicked() {
+                if ui.button("Skip all").clicked() && meant {
                     list.iter().for_each(|q| o.cancel(&q.key, ""));
                 }
-                if ui.add_enabled(matches!(o.paper, Paper::Live { .. }), Button::new("Send all")).on_disabled_hover_text("Connect the paper account first").clicked() {
+                if ui.add_enabled(matches!(o.paper, Paper::Live { .. }), Button::new("Send all")).on_disabled_hover_text("Connect the paper account first").clicked() && meant {
                     // Oldest first: a basket lists its sales before its purchases.
                     list.iter().rev().for_each(|q| { o.release(&q.key, o.route == Route::Hold); });
                 }
@@ -254,12 +260,12 @@ fn waiting(ui: &mut Ui, o: &mut Orders) {
     });
     let h = 44.0 * list.len().min(4) as f32 + 8.0 * (list.len().min(4) - 1) as f32;
     ScrollArea::vertical().id_salt("waiting").max_height(h).show(ui, |ui| {
-        for q in &list {
+        for (i, q) in list.iter().enumerate() {
             ui.push_id(&q.key, |ui| {
                 let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::hover());
                 ui.painter().rect_filled(row, 6.0, PANEL);
                 ui.scope_builder(UiBuilder::new().max_rect(row.shrink2(vec2(14.0, 5.0))).layout(Layout::right_to_left(Align::Center)), |ui| {
-                    answer(ui, o, &q.key);
+                    answer(ui, o, &q.key, ("list", i));
                     if q.basket.is_none() {
                         ui.label(small(format!("{} s left", (crate::orders::PATIENCE - (now() - q.at)).max(0))));
                     }
@@ -284,8 +290,9 @@ fn record(ui: &mut Ui, o: &mut Orders) {
     let today = day(now());
     ScrollArea::vertical().id_salt("record").auto_shrink([false; 2]).show_rows(ui, 28.0, rows.len(), |ui, range| {
         ui.spacing_mut().item_spacing.y = 0.0;
-        for q in &rows[range] {
+        for (i, q) in range.clone().zip(&rows[range]) {
             ui.push_id(&q.key, |ui| {
+                let meant = settled(ui, ("record", i), &q.key);
                 let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::hover());
                 let (what, name) = (if q.state == State::Filled || q.state == State::Practised && q.filled > 0.0 { format!("{} at {}", q.words(), usd(q.paid / q.filled, 2)) } else { sentence(q) }, q.state.name());
                 let note = if q.note.is_empty() { q.why.clone() } else { q.note.clone() };
@@ -315,7 +322,7 @@ fn record(ui: &mut Ui, o: &mut Orders) {
                 resp.on_hover_text(tip);
                 if can {
                     let b = Rect::from_min_max(pos2(r.right() - 70.0, r.top() + 1.0), pos2(r.right(), r.bottom() - 1.0));
-                    if ui.put(b, Button::new("Cancel").small()).clicked() {
+                    if ui.put(b, Button::new("Cancel").small()).clicked() && meant {
                         o.cancel(&q.key, "Cancelling: you asked");
                     }
                 }

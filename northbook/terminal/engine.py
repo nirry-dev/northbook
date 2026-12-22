@@ -16,6 +16,7 @@ from ..models import almgren, bayes, garch, hawkes, hmm, kalman, kyle, montecarl
 H = 30                 # forecast horizon, seconds
 MARK = 10              # seconds after a fill at which its edge is measured
 PARENT = 1200          # length of each execution programme, seconds
+FAR = 0.001            # a trade further outside the quote than this share of the price was agreed elsewhere or earlier
 
 
 class Shadow:
@@ -152,6 +153,8 @@ class Engine:
             return
         p, n = price / self.tick, size / self.lot
         mid = 0.5 * (self.book[0] + self.book[2])
+        if max(p - self.book[2], self.book[0] - p) > max(FAR * mid, 5 * (self.book[2] - self.book[0])):
+            return
         d = 1 if p > mid else 0 if p < mid else None          # 1: a buyer lifted the ask. Trades at the mid stay unsigned
         self.n["trades"] += 1
         self.sec["px"] = p

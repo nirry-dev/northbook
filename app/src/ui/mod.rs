@@ -127,7 +127,7 @@ impl App {
         }
         let lab = Arc::new(Lab::load());
         App {
-            world, ideas: ideas::Ideas::new(&lab), orders: orders::Page::new(dir, s.capital, &lab.real), lab, tab: s.tab, port: s.port, leaving: false, left: false, saved: s, path, save_at: None, desk: Default::default(), exec: Default::default(), costs: Default::default(),
+            world, ideas: ideas::Ideas::new(&lab), orders: orders::Page::new(dir, s.capital), lab, tab: s.tab, port: s.port, leaving: false, left: false, saved: s, path, save_at: None, desk: Default::default(), exec: Default::default(), costs: Default::default(),
             alerts: alerts::Alerts { only: false }, seen: 0, told: 0,
         }
     }
@@ -278,7 +278,7 @@ impl App {
             ui.label(RichText::new("Send this order?").font(strong(14.5)));
             ui.label(orders::sentence(&q));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                orders::answer(ui, o, &q.key);
+                orders::answer(ui, o, &q.key, ("bar", 0));
                 go |= ui.button("Details").clicked();
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.add(Label::new(dim(&q.why)).truncate()));
             });
@@ -366,7 +366,7 @@ impl eframe::App for App {
             Tab::Alerts => alerts::show(ui, &mut w, &mut self.alerts),
             Tab::Real => real::show(ui, &self.lab),
             Tab::Orders => {
-                if let Some(t) = orders::show(ui, &mut w, &mut self.orders, self.port) {
+                if let Some(t) = orders::show(ui, &mut w, &mut self.orders, self.port, &self.lab.real.waiting) {
                     self.tab = t;
                 }
             }

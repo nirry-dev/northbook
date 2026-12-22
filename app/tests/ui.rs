@@ -6,7 +6,7 @@ use eframe::egui::{Key, Modifiers, ViewportCommand, ViewportEvent, ViewportId, v
 use egui_kittest::kittest::Queryable;
 use northbook::engine::{Act, Maker, Metric, Rule};
 use northbook::feed::{Link, Source};
-use northbook::orders::{Price, Route, Signal, State};
+use northbook::orders::{Paper, Price, Route, Signal, State};
 use northbook::rules::Fx;
 use northbook::ui::{Settings, Tab};
 
@@ -487,6 +487,83 @@ fn the_orders_page_sets_the_route_and_limits() {
     click(&mut h, "Live signals");
     click(&mut h, "Set one up");
     assert_eq!(h.state().tab, Tab::Alerts);
+}
+
+/// Waiting orders on a connected account, newest first as the page lists them.
+fn asked(h: &mut H, shares: &[f64]) -> Vec<String> {
+    let mut w = w!(h);
+    let o = &mut w.orders;
+    (o.route, o.paper, o.positions_in) = (Route::Ask, Paper::Live { account: "DU0000000".into(), stand_in: false }, true);
+    let k: Vec<String> = shares.iter().map(|n| o.add(&Signal { symbol: "SPY".into(), shares: *n, why: "test".into(), price: Price::Ibkr, bid: 20.0, ask: 20.01, edge: None }, 20.03, State::Waiting, None)).collect();
+    k.into_iter().rev().collect()
+}
+fn states(h: &H, keys: &[String]) -> Vec<bool> {
+    let mut w = w!(h);
+    keys.iter().map(|k| w.orders.find(k).unwrap().state == State::Waiting).collect()
+}
+
+#[test]
+fn a_click_reaches_only_the_order_it_was_meant_for() {
+    let mut h = open_at(SIZE, 1, 1.0 / 60.0);
+    tab(&mut h, Tab::Orders);
+    let k = asked(&mut h, &[1.0, 2.0, 3.0]);
+    h.run_steps(60);
+    let first = |h: &mut H, label: &str| h.get_all_by_label(label).next().unwrap().click();
+    // The second click of a double click lands on the order that moved up. It must stay.
+    first(&mut h, "Send");
+    h.run_steps(1);
+    first(&mut h, "Send");
+    h.run_steps(1);
+    assert_eq!(states(&h, &k), [false, true, true]);
+    // An order that arrives just before the click takes the first place. It must stay too, and so must the one meant.
+    h.run_steps(60);
+    let new = asked(&mut h, &[4.0]);
+    h.run_steps(1);
+    first(&mut h, "Send");
+    h.run_steps(1);
+    click(&mut h, "Skip all");
+    assert_eq!((states(&h, &new), states(&h, &k)), (vec![true], vec![false, true, true]));
+    // Once the list has stood still, the buttons work.
+    h.run_steps(60);
+    first(&mut h, "Skip");
+    h.run_steps(60);
+    assert_eq!((states(&h, &new), states(&h, &k)), (vec![false], vec![false, true, true]));
+    click(&mut h, "Send all");
+    assert_eq!(states(&h, &k), [false; 3]);
+}
+
+#[test]
+fn daily_orders_need_the_account() {
+    let mut h = open(SIZE, 1);
+    tab(&mut h, Tab::Orders);
+    let ideas = r#"{"asof":"2026-12-18","trade_on":"2099-12-21","close":{"SPY":716.2,"XLE":45.0},"ideas":[{"id":"R5","family":"Reversal","claim":"Losers bounce","verdict":"Failed.","weights":{"XLE":0.5}}]}"#;
+    (h.state_mut().orders.daily, h.state_mut().orders.ideas) = (true, serde_json::from_str(ideas).ok());
+    h.run_steps(3);
+    click(&mut h, "Prepare these orders");
+    assert!(w!(h).orders.list.is_empty());
+    asked(&mut h, &[]);
+    h.run_steps(3);
+    click(&mut h, "Prepare these orders");
+    let w = w!(h);
+    assert!(w.orders.list.len() == 1 && w.orders.list[0].symbol == "XLE" && w.orders.list[0].state == State::Waiting);
+}
+
+#[test]
+fn editing_a_trading_alert_switches_it_off() {
+    let mut h = open(SIZE, 1);
+    tab(&mut h, Tab::Alerts);
+    let r = Rule { on: true, metric: Metric::Price, above: true, level: 1e6, act: Act::Buy, lots: 1.0 };
+    w!(h).eng.set_rules(vec![r, Rule { act: Act::Tell, ..r }]);
+    h.run_steps(3);
+    let below = |h: &mut H, i: usize| {
+        h.get_all_by_label("falls below").nth(i).unwrap().click();
+        h.run_steps(3);
+        let r = w!(h).eng.rules[i];
+        (r.on, r.above)
+    };
+    assert_eq!(below(&mut h, 0), (false, false));
+    assert_eq!(below(&mut h, 1), (true, false));
+    assert!(w!(h).orders.list.is_empty());
 }
 
 /// Ask the window to close, and say what the app told the window to do about it.
