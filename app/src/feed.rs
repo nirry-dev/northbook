@@ -80,6 +80,8 @@ pub struct World {
     pub heard: Instant,
     /// The market is closed now, by IBKR's trading hours.
     pub shut: bool,
+    /// The latest quote came while the market was open and TWS had its connection to IBKR.
+    fresh: bool,
     old: Option<Book>,
     target: f64,
     own: Option<f64>,
@@ -128,6 +130,7 @@ impl World {
             later: vec![],
             heard: Instant::now(),
             shut: false,
+            fresh: true,
             old: None,
             target: 0.0,
             own: None,
@@ -190,6 +193,7 @@ impl World {
         (self.heard, self.orders.blind) = (Instant::now(), false);
         self.sync();
         self.eng.quote(t, b);
+        self.fresh = !self.shut && !self.orders.cut;
         self.react();
     }
 
@@ -198,12 +202,15 @@ impl World {
         let o = &self.orders;
         let paper = o.way_out().paper();
         self.eng.whose(paper.then_some(o.pnl));
+        self.fresh &= !self.shut && !o.cut;
         self.eng.barred = match o.away() {
             _ if !paper => None,
             _ if self.shut => Some("the market to open"),
-            None => None,
             Some(_) if o.cut => Some("TWS to reach IBKR again"),
             Some(_) => Some("the paper account"),
+            // The last one can be hours old, and far from where the market opened.
+            None if !self.fresh => Some("a new price"),
+            None => None,
         };
     }
 
@@ -237,13 +244,14 @@ impl World {
         if std::mem::take(&mut self.orders.stopped) {
             self.forget("Everything was stopped while it waited for a better moment");
         }
-        for why in std::mem::take(&mut self.eng.owed) {
+        for (r, why) in std::mem::take(&mut self.eng.owed) {
             // The market's hours are no news, and an account that can be reached lists its positions in a moment.
             let up = matches!(self.orders.paper, Paper::Live { .. }) && !self.orders.cut;
             if let Some(what) = self.eng.barred.filter(|_| !up) {
-                self.orders.warn(format!("{why}, but {} can't be sold yet. Northbook waits for {what}", self.src.symbol()), Until::Back);
+                self.orders.warn(format!("{why}, but {} can't be sold yet. Northbook waits for {what}", self.src.symbol()), Until::Able(r));
             }
         }
+        self.orders.owing = self.eng.owing();
         for f in std::mem::take(&mut self.eng.fired) {
             // Without the models there is no forecast to wait for.
             if with.wait && !with.options && self.orders.route != Route::Tell && matches!(f.act, Act::Buy | Act::Sell) && self.eng.ready() {
@@ -302,9 +310,11 @@ impl World {
 
     /// Send one signal down the chosen route.
     fn signal(&mut self, f: Fired) {
-        let practice = self.orders.route == Route::Practice;
+        // A close still goes out once the loss limit has stopped everything else.
+        let route = if f.act == Act::Close { self.orders.way_out() } else { self.orders.route };
+        let practice = route == Route::Practice;
         let edge = self.eng.quotes.alpha / 100.0;
-        let old = self.silence().filter(|_| self.orders.route != Route::Tell);
+        let old = self.silence().filter(|_| route != Route::Tell);
         if f.act == Act::Close {
             self.forget("The position is being closed");
         }
@@ -312,7 +322,7 @@ impl World {
             let s = self.wants(&f, 0.0);
             self.orders.close(&s.symbol, &f.why, s.price, s.bid, s.ask);
             if let Some(n) = old {
-                self.orders.warn(format!("The last {} price is {n} s old, so its sale may not fill", s.symbol), Until::Sold(s.symbol));
+                self.orders.warn(format!("The last {} price is {n} s old, so its sale may not fill", s.symbol), Until::Sold(s.symbol, None));
             }
             return;
         }
@@ -692,12 +702,20 @@ fn stream(world: &Mutex<World>, port: u16, symbol: &str, stop: &AtomicBool, say:
         std::thread::sleep(Duration::from_millis(250));
     }
     asked(port, symbol);
-    let quotes = client.tick_by_tick(&c).bid_ask(IgnoreSize::No).map_err(bad)?;
+    let mut quotes = client.tick_by_tick(&c).bid_ask(IgnoreSize::No).map_err(bad)?;
     let (t0, pace) = (Instant::now(), take(world).pace);
     let clock = || t0.elapsed().as_secs_f64() * pace;
-    let (mut trades, mut begun, mut heard) = (None, None::<Instant>, Instant::now());
+    let (mut trades, mut begun, mut heard, mut losses) = (None, None::<Instant>, Instant::now(), 0);
     let lot = |v: f64| v / 100.0;
     while !stop.load(Relaxed) {
+        // After some outages IBKR no longer serves what was asked for before them, and says so.
+        let n = client.link_state().data_losses;
+        if n > losses && left().is_zero() {
+            asked(port, symbol);
+            quotes = client.tick_by_tick(&c).bid_ask(IgnoreSize::No).map_err(bad)?;
+            (trades, begun, losses) = (None, begun.map(|_| Instant::now()), n);
+            take(world).eng.say("IBKR", format!("{symbol} quotes were lost in an outage. Asked for them again"));
+        }
         // Counted from when the first request reached IBKR. The first quote proves that it has.
         if trades.is_none() && begun.is_some_and(|t| t.elapsed() > TURN) {
             asked(port, symbol);

@@ -12,6 +12,7 @@ use crate::rules::Fees;
 use crate::sim::Book;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 pub const FEE_ADD: f64 = 100.0 * (0.0035 * 1.000735 + 0.0002 + 0.000003);
 pub const FEE_TAKE: f64 = FEE_ADD + 100.0 * 0.0030;
@@ -427,13 +428,17 @@ struct Second {
     px: f64,
 }
 
+/// How many alerts have fired. New prices start a new engine, and what the user has dismissed goes by this number.
+static ALERTS: AtomicU64 = AtomicU64::new(0);
+
 /// Where an alert stands.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Arm {
     Ready,
-    /// Its value went past the limit while it could do nothing. It fires once it can, if the value is still there.
-    Owed,
-    /// It fired, or was past its limit when it was ticked. It is ready again once its value is back inside, from this second on.
+    /// Its value went past the limit while it could do nothing, and the user knows. It fires once it can, if the value is
+    /// past it then. Back inside from this second on, it is ready again.
+    Owed(usize),
+    /// It fired, or was past its limit from the start. Back inside from this second on, it is ready again.
     Spent(usize),
 }
 
@@ -482,15 +487,14 @@ pub struct Engine {
     pub ofi_xy: [Vec<f64>; 2],
     pub quotes: Quotes,
     pub rules: Vec<Rule>,
-    /// When each rule was last past its limit; none if it is ready to fire.
+    /// Where each rule stands.
     arms: Vec<Arm>,
-    /// Alerts that went past their limit and have to wait, in words.
-    pub owed: Vec<String>,
+    /// Alerts that went past their limit just now and have to wait, and what there is to say about each.
+    pub owed: Vec<(Rule, String)>,
     /// The paper account's profit today, when that is the one that counts, and none in it while IBKR has not sent it.
     pub account: Option<Option<f64>>,
     /// What closing a position has to wait for.
     pub barred: Option<&'static str>,
-    alerts: u64,
     /// Prices come as fast as the market makes them, so the models take half an hour to get ready.
     pub live: bool,
     pub pause: bool,
@@ -509,7 +513,7 @@ impl Engine {
             fee_sell: fs, maker, mine: Shadow::new(fs), base: Shadow::new(fs), you: Account::default(), level: None, hawkes: None, hawkes_fit: (1.0, 0), garch: None, hmm: None,
             x: 0.0, p: 0.0, bars: vec![], sig: vec![], rv: vec![], reg: vec![], var: 0.0, state: [1.0, 0.0, 0.0], k: 1.5, w: [0.0; 4], fr2: 0.0, typical: 15.0,
             edge: Edge::sceptic(), raw: Edge::sceptic(), marked: 0, ew: 0.0, cap: 9.0, tail: None, sale: None, kyle: Slope::default(), kyle_xy: Default::default(),
-            ofi: Slope::default(), ofi_next: Slope::default(), ofi_xy: Default::default(), quotes: Quotes::default(), arms: vec![Arm::Ready; rules.len()], owed: vec![], account: None, barred: None, rules, alerts: 0, live: false,
+            ofi: Slope::default(), ofi_next: Slope::default(), ofi_xy: Default::default(), quotes: Quotes::default(), arms: vec![Arm::Ready; rules.len()], owed: vec![], account: None, barred: None, rules, live: false,
             pause: false, fired: vec![], log: VecDeque::new(), signed: 0, rng: Mt::new(1),
         }
     }
@@ -562,13 +566,15 @@ impl Engine {
     }
 
     /// Whose profit "your profit" is: the paper account's today, or the practice account's. An alert that is past its limit
-    /// only because this changed has not been crossed.
+    /// only because this changed has not been crossed. One that only tells may still say so when a profit comes in.
     pub fn whose(&mut self, account: Option<Option<f64>>) {
         let other = account.is_some() != self.account.is_some();
         self.account = account;
         for i in (0..self.rules.len()).filter(|_| other) {
-            if self.rules[i].metric == Metric::YourPnl {
-                self.arms[i] = self.fresh(&self.rules[i]);
+            let r = self.rules[i];
+            if r.metric == Metric::YourPnl {
+                // Not known yet, it may turn out to be past the limit.
+                self.arms[i] = if r.act.trades() && !self.known(&r) { Arm::Spent(self.now) } else { self.fresh(&r) };
             }
         }
     }
@@ -578,9 +584,18 @@ impl Engine {
         matches!(self.arms[i], Arm::Spent(_))
     }
 
-    /// Prices of the same stock go on after a break, so alerts that had fired stay spent.
+    /// Alerts that would have closed a position, and wait until that can be done.
+    pub fn owing(&self) -> Vec<Rule> {
+        self.rules.iter().zip(&self.arms).filter(|(_, a)| matches!(a, Arm::Owed(_))).map(|(r, _)| *r).collect()
+    }
+
+    /// Prices of the same stock go on after a break, so alerts stand where they stood. The clock starts again.
     pub fn resume(&mut self, old: &Engine) {
-        self.arms = old.arms.iter().map(|a| if let Arm::Spent(_) = a { Arm::Spent(60) } else { *a }).collect();
+        self.arms = old.arms.iter().map(|a| match a {
+            Arm::Spent(_) => Arm::Spent(60),
+            Arm::Owed(_) => Arm::Owed(60),
+            a => *a,
+        }).collect();
         self.account = old.account;
     }
 
@@ -980,12 +995,11 @@ impl Engine {
                 let text = format!("{} is {}, {} your {} limit", r.metric.name(), val(self.metric(r.metric)), if r.above { "above" } else { "below" }, val(r.level));
                 if self.waits(&r).is_some() {
                     if self.arms[i] == Arm::Ready {
-                        self.owed.push(text);
+                        self.owed.push((r, text));
                     }
-                    self.arms[i] = Arm::Owed;
+                    self.arms[i] = Arm::Owed(self.now + 60);
                     continue;
                 }
-                self.alerts += 1;
                 let done = match r.act {
                     Act::StopQuoting => {
                         self.maker.on = false;
@@ -1000,11 +1014,11 @@ impl Engine {
                 if r.act.trades() {
                     self.fired.push(Fired { act: r.act, lots: r.lots, why: text.clone() });
                 }
-                self.note("Alert", text + done, Some(self.alerts));
+                self.note("Alert", text + done, Some(ALERTS.fetch_add(1, Relaxed) + 1));
             }
             self.arms[i] = match self.arms[i] {
                 _ if hit => Arm::Spent(self.now + 60),
-                Arm::Spent(t) if self.now < t => Arm::Spent(t),
+                a @ (Arm::Spent(t) | Arm::Owed(t)) if self.now < t => a,
                 _ => Arm::Ready,
             };
         }

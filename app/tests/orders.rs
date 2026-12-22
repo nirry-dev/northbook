@@ -506,6 +506,18 @@ fn a_second_close_takes_what_the_first_left() {
     working(&mut o, &again.key);
     o.close("SPY", "test", Price::Ibkr, 20.0, 20.01);
     assert_eq!((o.list.last().unwrap().note.as_str(), sent(&rx).len()), ("It is already being closed", 0));
+    // An option that a signal is still looking for goes by the stock's name. It is dropped, and the stock's sale is not.
+    o.cancel(&again.key, "");
+    o.heard(&again.key, News::Cancelled, 0.0, 2.0);
+    list(&mut o, &[("SPY", 100.0)]);
+    o.held.insert(name.into(), Held { opt: again.opt.clone(), ..own("SPY", 2.0, 14.0) });
+    o.with.options = true;
+    let b = o.act(&signal(100.0));
+    assert_eq!((state(&mut o, &b).0, o.find(&b).unwrap().what().as_str()), (State::Pricing, "SPY"));
+    sent(&rx);
+    o.close("SPY", "test", Price::Ibkr, 20.0, 20.01);
+    let last = o.list.last().unwrap().key.clone();
+    assert_eq!((state(&mut o, &b), state(&mut o, &s).0, sent(&rx)), ((State::Skipped, "Replaced: the position is being closed".into()), State::Working, vec![Cmd::Price(last)]));
 }
 
 #[test]
@@ -667,6 +679,109 @@ fn an_order_in_another_account_is_not_called_over() {
     o.missing(&asked, true);
     assert_eq!(state(&mut o, &a), (State::Cancelled, "It is no longer open at IBKR".into()));
     assert_eq!(state(&mut o, &b), (State::Expired, "It went to another paper account, DU2. Look for it there".into()));
+}
+
+#[test]
+fn another_account_ends_no_word_of_the_last() {
+    let to = |o: &mut Orders, account: &str, held: &[(&str, f64)]| {
+        let (tx, rx) = channel();
+        (o.send, o.paper) = (Some(tx), Paper::Live { account: account.into(), stand_in: false });
+        o.link(false, false);
+        let asked = o.doubtful();
+        o.missing(&asked, true);
+        list(o, held);
+        o.age(now());
+        rx
+    };
+    let gone = |o: &mut Orders| {
+        o.lost();
+        o.paper = Paper::Off;
+    };
+    // An order that could not be cancelled, and a position that was being sold.
+    for close in [false, true] {
+        for (account, held, kept) in [("DU1", vec![], false), ("DU2", vec![], true), ("DU2", vec![("SPY", 5.0)], true)] {
+            let (mut o, _rx) = paper(Route::Send, None);
+            if close {
+                o.held.insert("SPY".into(), own("SPY", 100.0, 20.0));
+                o.close("SPY", "test", Price::Ibkr, 20.0, 20.01);
+            } else {
+                o.act(&signal(100.0));
+            }
+            let k = o.list[0].key.clone();
+            working(&mut o, &k);
+            o.find(&k).unwrap().account = "DU1".into();
+            gone(&mut o);
+            if !close {
+                o.stop("test");
+                o.alarms.remove(0);
+            }
+            let was = o.alarm();
+            assert_eq!(was.as_deref(), Some(if close { "SPY may still be held. The paper connection closed while it was being sold, so look in TWS" } else { "IBKR can't be reached, so one order may still be open there. Cancel it in TWS, or connect again and Northbook does" }));
+            let _rx = to(&mut o, account, &held);
+            assert_eq!(o.alarm(), was.filter(|_| kept), "{close} {account} {held:?}");
+            // Until the user has read it, whatever this account holds.
+            gone(&mut o);
+            let _rx = to(&mut o, account, &[]);
+            assert_eq!((hush(&mut o).is_some(), o.closing().len()), (kept, 0));
+        }
+    }
+    // A close that was asked for as the new account came up is about that one.
+    let (mut o, _rx) = paper(Route::Send, None);
+    gone(&mut o);
+    o.paper = Paper::Live { account: "DU2".into(), stand_in: false };
+    o.close("SPY", "test", Price::Ibkr, 20.0, 20.01);
+    let _rx = to(&mut o, "DU2", &[("SPY", 5.0)]);
+    o.carry_on("SPY", Price::Ibkr, 20.0, 20.01);
+    assert_eq!((o.closing(), o.list.last().unwrap().qty), (vec!["SPY"], 5.0));
+    // The same after a restart.
+    for (account, n) in [("DU1", 0), ("DU2", 1)] {
+        let f = temp("home.jsonl");
+        let (mut o, _rx) = paper(Route::Send, Some(f.clone()));
+        o.held.insert("SPY".into(), own("SPY", 100.0, 20.0));
+        o.close("SPY", "test", Price::Ibkr, 20.0, 20.01);
+        let k = o.list[0].key.clone();
+        o.find(&k).unwrap().account = "DU1".into();
+        working(&mut o, &k);
+        drop(o);
+        let mut o = Orders::new(Route::Send, Limits::default(), Some(f.clone()));
+        assert_eq!(o.alarms.len(), 1);
+        let _rx = to(&mut o, account, &[]);
+        assert_eq!(o.alarms.len(), n, "{account}: {:?}", o.alarm());
+        let _ = std::fs::remove_file(&f);
+    }
+}
+
+#[test]
+fn a_position_that_is_gone_is_not_called_held() {
+    let call = Opt { expiry: "20270122".into(), strike: 600.0, call: true };
+    let name = "SPY Jan 22 600 call";
+    let (mut o, _rx) = paper(Route::Send, None);
+    let both = |shares: f64, calls: f64| {
+        let all = [("SPY", own("SPY", shares, 20.0)), (name, Held { opt: Some(call.clone()), ..own("SPY", calls, 14.0) })];
+        (all.into_iter().filter(|h| h.1.n != 0.0).map(|(k, h)| (k.to_string(), h)).collect::<BTreeMap<_, _>>(), Instant::now() + Duration::from_secs(2))
+    };
+    let said = |o: &mut Orders, shares, calls| {
+        let (held, asked) = both(shares, calls);
+        o.listed(held, asked);
+        o.age(now());
+        o.alarms.iter().map(|a| a.0.split(" is still").next().unwrap().to_string()).collect::<Vec<_>>()
+    };
+    said(&mut o, 100.0, 2.0);
+    o.close("SPY", "test", Price::Ibkr, 20.0, 20.01);
+    for k in [0, 1].map(|n| o.list[n].key.clone()) {
+        o.set(&k, State::Refused, "test");
+    }
+    o.carry_on("SPY", Price::Ibkr, 20.0, 20.01);
+    assert_eq!(said(&mut o, 100.0, 2.0), ["SPY", name]);
+    assert_eq!(said(&mut o, 100.0, 0.0), ["SPY"]);
+    assert_eq!(said(&mut o, 100.5, 0.0), ["SPY"]);
+    assert_eq!(said(&mut o, 0.0, 2.0), Vec::<String>::new());
+    // One that was not closed at all is about everything on the stock.
+    o.positions_in = true;
+    o.paper = Paper::Off;
+    o.close("SPY", "test", Price::Ibkr, 20.0, 20.01);
+    assert_eq!(said(&mut o, 0.0, 2.0), ["SPY was not closed. The paper account isn't connected"]);
+    assert_eq!(said(&mut o, 0.0, 0.0), Vec::<String>::new());
 }
 
 fn rule(act: Act, lots: f64) -> Vec<Rule> {
@@ -926,8 +1041,9 @@ fn a_stop_crossed_while_nothing_can_be_sold_is_not_used_up() {
             assert_eq!((w.eng.waits(&stop), w.eng.waits(&w.eng.rules[1]), w.orders.list.len(), w.eng.log.iter().filter(|n| n.alert.is_some()).count()), (Some(what), None, 0, 1));
             let said = told.map(|t| format!("Price is $19.40, below your $19.50 limit, but SPY can't be sold yet. {t}"));
             assert_eq!(w.orders.alarm(), said);
-            w.quote(300.0, at(then));
-            w.pass(301.0);
+            // Where quotes stopped for a while, the last one says nothing about the price now.
+            let gap = what != "the paper account";
+            w.quote(300.0, at(if gap { 3_960.0 - then } else { then }));
             back(&mut w);
             w.orders.send = line;
             w.orders.pnl = Some(0.0);
@@ -935,19 +1051,91 @@ fn a_stop_crossed_while_nothing_can_be_sold_is_not_used_up() {
             assert!(told.is_none() || w.orders.list.is_empty(), "the account's positions come first");
             list(&mut w.orders, &[("SPY", 100.0)]);
             w.pass(303.0);
+            if gap {
+                assert_eq!((w.orders.list.len(), w.eng.waits(&stop)), (0, Some("a new price")), "{what}");
+                w.quote(303.2, at(then));
+                w.pass(304.0);
+            }
             w.orders.age(now());
-            assert_eq!((w.orders.list.len(), sent(&rx).len(), w.orders.alarm()), if sold { (1, 1, None) } else { (0, 0, None) }, "{what}");
+            assert_eq!((w.eng.waits(&stop), w.orders.list.len(), sent(&rx).len(), w.orders.alarm()), if sold { (None, 1, 1, None) } else { (None, 0, 0, None) }, "{what}");
             // Not sold, it still stands.
-            w.quote(304.0, at(1_920.0));
-            w.pass(305.0);
+            w.quote(305.0, at(1_920.0));
+            w.pass(306.0);
             assert_eq!(w.orders.list.len(), 1);
         }
+    }
+    // Crossed by the last quote before the wait, with none after it until the wait is over.
+    for (_, away, back, _) in [cases[0], cases[2]] {
+        let (mut w, rx) = live(Route::Send);
+        w.eng.set_rules(vec![stop]);
+        w.quote(0.0, at(2_000.0));
+        w.pass(1.0);
+        w.quote(1.2, at(1_940.0));
+        away(&mut w);
+        w.pass(60.0);
+        back(&mut w);
+        list(&mut w.orders, &[("SPY", 100.0)]);
+        w.pass(62.0);
+        assert_eq!((w.eng.waits(&stop), w.orders.list.len()), (Some("a new price"), 0));
+        w.quote(63.0, at(2_100.0));
+        w.pass(64.0);
+        assert_eq!((w.eng.waits(&stop), w.orders.list.len(), sent(&rx).len()), (None, 0, 0));
     }
     // Practice needs no account.
     let (mut w, _rx) = live(Route::Practice);
     w.orders.paper = Paper::Off;
     w.quote(0.0, at(2_000.0));
     assert_eq!(w.eng.waits(&stop), None);
+}
+
+#[test]
+fn word_of_a_waiting_stop_ends_with_the_wait() {
+    let stop = |level| Rule { on: true, metric: Metric::Price, above: false, level, act: Act::Close, lots: 1.0 };
+    let start = || {
+        let (mut w, rx) = live(Route::Send);
+        w.eng.set_rules(vec![stop(19.5), stop(19.45)]);
+        w.quote(0.0, at(2_000.0));
+        w.pass(1.0);
+        w.orders.link(true, false);
+        (w, rx)
+    };
+    let step = |w: &mut World, t: usize, mid| {
+        w.quote(t as f64, at(mid));
+        w.pass(t as f64 + 0.5);
+        w.orders.age(now());
+        w.orders.alarm().map_or(vec![], |a| a.split(" can't be sold yet").filter_map(|s| s.split("your $").nth(1)).map(|s| s[..5].to_string()).collect::<Vec<_>>())
+    };
+    // Each stop is named while its price is past it, and until that has been back inside for a minute.
+    let (mut w, _rx) = start();
+    assert_eq!(step(&mut w, 2, 1_947.0), Vec::<String>::new(), "seen from the next second on");
+    for (from, to, mid, named) in [(3, 100, 1_947.0, &["19.50"][..]), (100, 200, 1_940.0, &["19.45", "19.50"]), (200, 260, 1_947.0, &["19.45", "19.50"]), (262, 300, 1_947.0, &["19.50"]), (300, 360, 2_000.0, &["19.50"]), (362, 400, 2_000.0, &[])] {
+        for t in from..to {
+            let said = step(&mut w, t, mid);
+            assert!(said == named || t == from, "{t}: {said:?}, not {named:?}");
+        }
+    }
+    // Dismissed, it is not said again while the price goes to and fro.
+    let (mut w, _rx) = start();
+    let mut n = 0;
+    for t in 2..600 {
+        n += usize::from(!step(&mut w, t, if t % 2 == 0 { 1_949.0 - (t % 3) as f64 } else { 1_955.0 }).is_empty());
+        w.orders.alarms.clear();
+    }
+    assert_eq!(n, 1);
+    // Switched off, it waits for nothing. New prices for the same stock change nothing.
+    let (mut w, _rx) = start();
+    for t in 2..5 {
+        step(&mut w, t, 1_947.0);
+    }
+    w.go_live(Source::Ib { symbol: "SPY".into(), stand_in: false }, 1_947.0);
+    assert_eq!([0, 5, 59].map(|t| step(&mut w, t, 2_000.0).len()), [1, 1, 1]);
+    assert_eq!(step(&mut w, 62, 2_000.0).len(), 0);
+    let (mut w, _rx) = start();
+    for t in 2..5 {
+        step(&mut w, t, 1_947.0);
+    }
+    w.eng.change_rule(0, Rule { on: false, ..stop(19.5) });
+    assert_eq!(step(&mut w, 5, 1_947.0).len(), 0);
 }
 
 #[test]
@@ -984,6 +1172,7 @@ fn your_profit_is_the_accounts_where_signals_go_there() {
     w.orders.link(false, false);
     list(&mut w.orders, &[("SPY", 100.0)]);
     w.orders.pnl = Some(-599.0);
+    w.quote(85.0, at(2_000.0));
     w.pass(90.0);
     assert_eq!(sent(&rx).len(), 1);
     // Nor does connecting the prices of the same stock again.
@@ -1009,6 +1198,49 @@ fn your_profit_is_the_accounts_where_signals_go_there() {
     w.orders.stop("test");
     w.pass(4.0);
     assert_eq!(w.eng.account, None);
+    // Nor has anything crossed it when the route changes back, before or after that profit is known. An alert that had
+    // fired stays spent, and one that is inside its limit then stands.
+    for (first, later, n) in [(Some(-201.0), -201.0, 0), (None, -201.0, 0), (None, -150.0, 1)] {
+        w.orders.link(false, false);
+        w.orders.pnl = first;
+        w.orders.choose(Route::Send);
+        let t = w.eng.now as f64;
+        w.pass(t + 2.0);
+        list(&mut w.orders, &[("SPY", 100.0)]);
+        w.orders.pnl = Some(later);
+        w.pass(t + 4.0);
+        assert!(sent(&rx).is_empty(), "{first:?} {later}");
+        w.orders.pnl = Some(-300.0);
+        w.pass(t + 6.0);
+        assert_eq!(sent(&rx).len(), n, "{first:?} {later}");
+        w.orders.stop("test");
+        sent(&rx);
+        w.pass(t + 8.0);
+    }
+    // The same when the route changes while there are no prices.
+    let (mut w, rx) = live(Route::Practice);
+    w.eng.set_rules(vec![loss]);
+    w.orders.pnl = Some(-599.0);
+    w.quote(0.0, at(2_000.0));
+    w.pass(2.0);
+    w.disconnect();
+    w.orders.choose(Route::Send);
+    w.go_live(Source::Ib { symbol: "SPY".into(), stand_in: false }, 2_000.0);
+    w.quote(0.0, at(2_000.0));
+    w.pass(3.0);
+    assert!(w.eng.spent(0) && sent(&rx).is_empty());
+    // One that only tells does so about a loss that is there from the start.
+    for first in [None, Some(-300.0)] {
+        let mut w = World::new(1, Maker::default(), vec![Rule { act: Act::Tell, ..loss }]);
+        w.orders = paper(Route::Ask, None).0;
+        w.orders.pnl = first;
+        w.go_live(Source::Ib { symbol: "SPY".into(), stand_in: false }, 2_000.0);
+        w.quote(0.0, at(2_000.0));
+        w.pass(3.0);
+        w.orders.pnl = Some(-300.0);
+        w.pass(6.0);
+        assert_eq!(w.eng.log.iter().filter(|n| n.alert.is_some()).count(), 1);
+    }
 }
 
 #[test]
@@ -1043,10 +1275,19 @@ fn an_old_or_recorded_price_opens_nothing() {
     w.heard = Instant::now() - Duration::from_secs(31);
     let q = fire(&mut w, Act::Buy);
     assert_eq!((q.state, q.note.as_str(), sent(&rx).len()), (State::Refused, "The last price is 31 s old", 0));
-    // Getting out is still tried, and says that the price is old.
-    let q = fire(&mut w, Act::Close);
-    assert_eq!((q.state, q.qty, sent(&rx).len()), (State::Sending, 100.0, 1));
-    assert_eq!(hush(&mut w.orders).as_deref(), Some("The last SPY price is 31 s old, so its sale may not fill"));
+    // Getting out is still tried, and says that the price is old. The loss limit changes neither.
+    for halted in [false, true] {
+        if halted {
+            w.orders.halt("test", true);
+            hush(&mut w.orders);
+        }
+        let q = fire(&mut w, Act::Close);
+        assert_eq!((q.state, q.qty, sent(&rx).len()), (State::Sending, 100.0, 1));
+        assert_eq!(hush(&mut w.orders).as_deref(), Some("The last SPY price is 31 s old, so its sale may not fill"));
+        w.orders.set(&q.key, State::Cancelled, "");
+        w.orders.carry_on("SPY", Price::Ibkr, 20.0, 20.01);
+        hush(&mut w.orders);
+    }
     // After two minutes the user is told once, if anything depends on the price.
     w.heard = Instant::now() - Duration::from_secs(121);
     w.orders.stop("test");
@@ -1371,6 +1612,13 @@ fn what_is_left_of_a_close_is_never_left_unsaid() {
     list(&mut o, &[("SPY", 100.0)]);
     o.age(now());
     assert!(o.alarm().as_deref().is_some_and(|a| a.starts_with("SPY is still held. ")) && o.closing().is_empty() && sent(&rx).is_empty(), "{:?}", o.alarm());
+    let _ = std::fs::remove_file(&f);
+    // An option goes by its own name then too.
+    let (mut o, _rx) = paper(Route::Send, Some(f.clone()));
+    o.held.insert(name.clone(), Held { opt: Some(call), n: 2.0, ..own("SPY", 0.0, 1.0) });
+    o.close("SPY", "test", Price::Ibkr, 20.0, 20.01);
+    let told = Orders::new(Route::Ask, Limits::default(), Some(f.clone())).alarm();
+    assert!(told.as_deref().is_some_and(|a| a.starts_with(&format!("{name} may still be held. "))), "{told:?}");
     let _ = std::fs::remove_file(&f);
 }
 
@@ -1811,6 +2059,31 @@ fn one_lookup_holds_up_neither_the_others_nor_a_sale() {
 
 #[test]
 #[ignore]
+fn many_options_are_sold_at_once() {
+    let g = Gateway::start(4942, &[]);
+    let w = desk(g.1, Route::Send);
+    feed::spawn(w.clone(), || ());
+    (feed::take(&w).orders.with.options, feed::take(&w).orders.limits.per_day) = (true, 200);
+    let kinds = [(7, 0.0), (30, 0.0), (60, 0.0), (7, 0.02), (30, 0.02)];
+    for (n, (days, away)) in kinds.into_iter().enumerate() {
+        (feed::take(&w).orders.with.days, feed::take(&w).orders.with.away) = (days, away);
+        fire(&w, Act::Buy, 1.0);
+        until(&w, "an option", |w| w.orders.held.len() > n);
+    }
+    until(&w, "a quiet account", |w| w.orders.open() == 0 && w.orders.moved.is_empty());
+    // TWS ends the quote of an option that has not traded today after eleven seconds. One after the other that takes a minute.
+    g.steer("snap 11000");
+    let t = Instant::now();
+    fire(&w, Act::Close, 1.0);
+    until(&w, "flat", |w| w.orders.held.is_empty() && w.orders.closing().is_empty());
+    println!("sold in {:?}", t.elapsed());
+    let o = &feed::take(&w).orders;
+    assert_eq!((o.list.iter().filter(|q| q.closing).map(|q| (q.filled, q.state)).collect::<Vec<_>>(), o.alarm()), (vec![(1.0, State::Filled); kinds.len()], None));
+    assert!(t.elapsed() < Duration::from_secs(20));
+}
+
+#[test]
+#[ignore]
 fn a_slow_acknowledgement_is_waited_for() {
     let g = Gateway::start(4937, &[]);
     let w = desk(g.1, Route::Send);
@@ -1871,6 +2144,36 @@ fn a_stop_crossed_while_the_account_is_away_sells_once_it_is_back() {
     until(&w, "word of an outage", |w| w.orders.alarm().is_some_and(|a| a.starts_with("TWS has lost its connection to IBKR")));
     g.steer("outage off");
     until(&w, "nothing left to say", |w| w.orders.alarm().is_none());
+}
+
+#[test]
+#[ignore]
+fn prices_lost_in_an_outage_are_asked_for_again() {
+    let g = Gateway::start(4943, &[]);
+    let w = desk(g.1, Route::Send);
+    feed::spawn(w.clone(), || ());
+    holds(&g, &w, 20.0);
+    let stop = Rule { on: true, metric: Metric::Price, above: false, level: 900.0, act: Act::Close, lots: 1.0 };
+    until(&w, "trades", |w| !w.eng.trades.is_empty());
+    g.steer("frozen on");
+    g.steer("outage on");
+    until(&w, "the outage", |w| w.orders.cut);
+    feed::take(&w).eng.set_rules(vec![stop]);
+    until(&w, "word of it", |w| w.orders.alarm().is_some_and(|a| a.contains("but SPY can't be sold yet")));
+    // IBKR is back, and serves nothing that was asked for before. The stop waits for a price from after the outage.
+    g.steer("outage lost");
+    g.steer("frozen off");
+    until(&w, "the account", |w| w.orders.away().is_none());
+    std::thread::sleep(Duration::from_secs(1));
+    let n = {
+        let w = feed::take(&w);
+        assert_eq!((w.eng.waits(&stop), w.orders.closing().len()), (Some("a new price"), 0));
+        w.eng.now
+    };
+    // It allows a new request for the same stock every 15 seconds.
+    until(&w, "flat", |w| w.orders.held.is_empty() && w.orders.closing().is_empty() && !w.orders.list.is_empty());
+    assert_eq!((sales(&w), feed::take(&w).orders.alarm()), (vec![(20.0, 20.0, State::Filled)], None));
+    until(&w, "trades too", |w| w.eng.trades.back().is_some_and(|t| t.0 > (n + 15) as f64));
 }
 
 #[test]

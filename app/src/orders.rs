@@ -2,6 +2,7 @@
 //!
 //! Nothing here talks to IBKR. `broker.rs` does, and only with orders that `Orders::release` handed it.
 
+use crate::engine::Rule;
 use crate::fmt;
 use crate::options;
 use crate::rules::{Fees, MAX_NOTIONAL, Ticket};
@@ -365,10 +366,12 @@ pub enum Until {
     Read,
     /// The paper account can be reached again.
     Back,
+    /// That, or this alert no longer waits to close a position.
+    Able(Rule),
     /// IBKR has confirmed every cancel.
     Cancelled,
-    /// Nothing is left of this stock, its options included.
-    Sold(String),
+    /// Nothing is left of this position on the stock, or of any when none is named.
+    Sold(String, Option<String>),
     /// There are prices again.
     Priced,
 }
@@ -428,6 +431,10 @@ pub struct Orders {
     pub alarms: Vec<(String, Until)>,
     /// The user has been told that there are no prices.
     pub blind: bool,
+    /// Alerts that would have closed a position by now, and wait until that can be done.
+    pub owing: Vec<Rule>,
+    /// The paper account that was connected last.
+    home: String,
     pub file: Option<PathBuf>,
     exits: Vec<Exit>,
     /// Closes that have nothing on sale yet, as orders for nothing. They are only in the file, for the next start to tell of.
@@ -505,7 +512,7 @@ impl Orders {
                 over.push(o.clone());
             }
             if under_way {
-                held.push(o.symbol.clone());
+                held.push((o.symbol.clone(), (o.qty > 0.0).then(|| o.what())));
             }
             if under_way && o.qty > 0.0 {
                 exits.push(Exit { symbol: o.symbol.clone(), what: Some(o.what()), why: o.why.clone(), price: o.price, route, since: now(), rounds: ROUNDS, key: Some(o.key.clone()), thin: 0, last: Some("Northbook closed while it was being sold".into()) });
@@ -514,12 +521,13 @@ impl Orders {
         // Sending without asking is switched on by hand each time the app opens.
         let route = if route == Route::Send { Route::Ask } else { route };
         let run = format!("{:x}", now() & 0xffffff);
-        let mut o = Orders { route, spared: None, with: With::default(), limits: limits.tidy(), list, paper: Paper::Off, held: BTreeMap::new(), positions_in: false, moved: BTreeMap::new(), cut: false, stopped: false, pnl: None, send: None, wish: None, alarms: vec![], blind: false, file, exits, marks: vec![], run, made: 0 };
+        let home = list.iter().rev().map(|o| &o.account).find(|a| !a.is_empty()).cloned().unwrap_or_default();
+        let mut o = Orders { route, spared: None, with: With::default(), limits: limits.tidy(), list, paper: Paper::Off, held: BTreeMap::new(), positions_in: false, moved: BTreeMap::new(), cut: false, stopped: false, pnl: None, send: None, wish: None, alarms: vec![], blind: false, owing: vec![], home, file, exits, marks: vec![], run, made: 0 };
         o.trim(300);
         // Written down, so that the next start does not bring these up again.
         over.iter().for_each(|q| { o.save(q); });
-        for s in held {
-            o.warn(format!("{s} may still be held. Northbook closed while it was being sold, so connect the paper account or look in TWS"), Until::Sold(s));
+        for (s, what) in held {
+            o.warn(format!("{} may still be held. Northbook closed while it was being sold, so connect the paper account or look in TWS", what.as_ref().unwrap_or(&s)), Until::Sold(s, what));
         }
         o
     }
@@ -639,8 +647,9 @@ impl Orders {
         all.retain(|(_, until)| match until {
             Until::Read => true,
             Until::Back => !there,
+            Until::Able(r) => !there && self.owing.contains(r),
             Until::Cancelled => self.list.iter().any(|o| o.unwanted && o.state.open()),
-            Until::Sold(s) => !self.quiet(s, None) || self.held.values().any(|h| h.symbol == *s && h.n != 0.0),
+            Until::Sold(s, what) => !self.quiet(s, what.as_deref()) || self.held.iter().any(|(k, h)| h.symbol == *s && h.n != 0.0 && what.as_ref().is_none_or(|w| w == k)),
             Until::Priced => self.blind,
         });
         self.alarms = all;
@@ -871,7 +880,7 @@ impl Orders {
         if let Some(no) = self.away().filter(|_| real && !self.returning()).or(self.foreign(price)) {
             self.remark(&s, State::Refused, no);
             if real {
-                self.warn(format!("{symbol} was not closed. {no}"), Until::Sold(symbol.into()));
+                self.warn(format!("{symbol} was not closed. {no}"), Until::Sold(symbol.into(), None));
             }
             return;
         }
@@ -883,7 +892,8 @@ impl Orders {
             self.remark(&s, State::Skipped, "It is already being closed");
             return;
         }
-        let mine = |o: &&Order| o.symbol == symbol && !busy.contains(&o.what()) && (o.state.open() || o.basket.is_none() && matches!(o.state, State::Waiting | State::Pricing));
+        // An option that is wanted but not picked yet goes by the stock's name, so only a sale is left alone for its name.
+        let mine = |o: &&Order| o.symbol == symbol && !(o.closing && busy.contains(&o.what())) && (o.state.open() || o.basket.is_none() && matches!(o.state, State::Waiting | State::Pricing));
         for (k, open) in self.list.iter().filter(mine).map(|o| (o.key.clone(), o.state.open())).collect::<Vec<_>>() {
             if open {
                 self.pull(&k, "Cancelling: the position is being closed");
@@ -950,7 +960,7 @@ impl Orders {
             let all: Vec<_> = self.held.iter().filter(|(_, h)| h.symbol == e.symbol && h.n.trunc() != 0.0).map(|(k, _)| k.clone()).collect();
             if all.is_empty() {
                 match self.bit(&e.symbol) {
-                    Some(b) => self.warn(b, Until::Sold(e.symbol.clone())),
+                    Some(b) => self.warn(b, Until::Sold(e.symbol.clone(), Some(e.symbol.clone()))),
                     None => self.remark(&s, State::Skipped, "There is no position to close"),
                 }
             }
@@ -961,7 +971,7 @@ impl Orders {
         };
         if let Some(say) = self.over(&e) {
             self.exits.remove(n);
-            say.into_iter().for_each(|t| self.warn(t, Until::Sold(e.symbol.clone())));
+            say.into_iter().for_each(|t| self.warn(t, Until::Sold(e.symbol.clone(), e.what.clone())));
             return true;
         }
         if !self.quiet(&e.symbol, Some(&what)) {
@@ -1088,7 +1098,7 @@ impl Orders {
                 None => n += 1,
                 Some(t) => {
                     self.exits.remove(n);
-                    t.into_iter().for_each(|t| self.warn(t, Until::Sold(e.symbol.clone())));
+                    t.into_iter().for_each(|t| self.warn(t, Until::Sold(e.symbol.clone(), e.what.clone())));
                 }
             }
         }
@@ -1135,6 +1145,14 @@ impl Orders {
     /// `needed` says that something of the user's depends on it, besides open orders.
     pub fn link(&mut self, cut: bool, needed: bool) {
         (self.cut, self.positions_in, self.pnl) = (cut, false, None);
+        if let Paper::Live { account, .. } = &self.paper {
+            let last = std::mem::replace(&mut self.home, account.clone());
+            if !last.is_empty() && last != self.home {
+                // This account can't show how things ended in the last one, so what was said of them stays until it is read.
+                self.exits.retain(|e| e.last.is_none());
+                self.alarms.iter_mut().filter(|a| matches!(a.1, Until::Cancelled | Until::Sold(..))).for_each(|a| a.1 = Until::Read);
+            }
+        }
         if cut && (needed || self.open() > 0 || !self.exits.is_empty()) {
             self.warn("TWS has lost its connection to IBKR. Your open orders stay as they are, and nothing can be sent or cancelled until it is back", Until::Back);
         }
@@ -1346,11 +1364,14 @@ impl Orders {
 
     /// The connection went: what was open is now unknown.
     pub fn lost(&mut self) {
+        if let Paper::Live { account, .. } = &self.paper {
+            self.home = account.clone();
+        }
         (self.send, self.pnl, self.positions_in, self.cut) = (None, None, false, false);
         self.held.clear();
         // What became of a sale is told once IBKR can be asked.
         for e in self.exits.clone().iter().filter(|e| e.last.is_none()) {
-            self.warn(format!("{} may still be held. The paper connection closed while it was being sold, so look in TWS", e.what.as_ref().unwrap_or(&e.symbol)), Until::Sold(e.symbol.clone()));
+            self.warn(format!("{} may still be held. The paper connection closed while it was being sold, so look in TWS", e.what.as_ref().unwrap_or(&e.symbol)), Until::Sold(e.symbol.clone(), e.what.clone()));
         }
         self.exits.retain(|e| e.key.is_some());
         for e in self.exits.iter_mut().filter(|e| e.last.is_none()) {

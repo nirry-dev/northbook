@@ -4,9 +4,9 @@
 //! `Orders::release` has checked and written to disk, one limit order each, good for the day. It never sends
 //! one twice: after a lost connection it asks IBKR what happened and records the answer.
 //!
-//! Three threads share the connection. Two look contracts up, quote options and send orders, which can take
-//! seconds: one for orders that get out of a position, so nothing else holds them up, and one for the rest. The third
-//! listens, asks and cancels, and never waits for an answer, so a stop goes out at once.
+//! One thread listens, asks and cancels, and never waits for an answer, so a stop goes out at once. Looking contracts
+//! up, quoting options and sending orders can take seconds. One thread does that for orders in turn. Each step of an
+//! order that gets out of a position has a thread of its own, so that waits for nothing else.
 
 use crate::feed::{World, dial, take};
 use crate::fmt::{num, pct, usd};
@@ -111,7 +111,7 @@ struct Listing {
 struct Link<'a> {
     client: &'a Client,
     account: String,
-    known: &'a Mutex<HashMap<String, Listing>>,
+    known: Mutex<HashMap<String, Listing>>,
 }
 
 impl Link<'_> {
@@ -187,24 +187,20 @@ fn run(world: &Mutex<World>, port: u16, tx: Sender<Cmd>, rx: &Receiver<Cmd>, wak
     if !accounts.iter().all(|a| a.starts_with("DU") || a.starts_with("DF")) {
         return Err("This is not a paper account. Northbook only sends orders to paper accounts".into());
     }
-    let (client, known) = (&client, &Mutex::new(HashMap::new()));
+    let link = &Link { client: &client, account, known: Mutex::new(HashMap::new()) };
+    let act = &|c| {
+        match c {
+            Cmd::Price(k) => price(link, world, &k),
+            Cmd::Place { key, hold } => place(link, world, &key, hold),
+            _ => {}
+        }
+        wake();
+    };
     std::thread::scope(|s| {
-        let work = [(); 2].map(|_| {
-            let (work, jobs) = channel();
-            let link = Link { client, account: account.clone(), known };
-            s.spawn(move || {
-                for c in jobs {
-                    match c {
-                        Cmd::Price(k) => price(&link, world, &k),
-                        Cmd::Place { key, hold } => place(&link, world, &key, hold),
-                        _ => {}
-                    }
-                    wake();
-                }
-            });
-            work
-        });
-        let r = listen(client, world, account, tx, rx, &work, wake);
+        let (work, jobs) = channel();
+        s.spawn(move || jobs.into_iter().for_each(act));
+        let hand = |c, out: bool| if out { s.spawn(move || act(c)); } else { let _ = work.send(c); };
+        let r = listen(link, world, tx, rx, &hand, wake);
         // The others may be waiting for an answer that will not come any more.
         client.disconnect();
         drop(work);
@@ -269,9 +265,10 @@ impl Patience {
     }
 }
 
-/// Hear what IBKR says about orders, positions and profit, and cancel. New orders are passed on to `work`: those that get out
-/// of a position to its second thread, the others to its first.
-fn listen(client: &Client, world: &Mutex<World>, account: String, tx: Sender<Cmd>, rx: &Receiver<Cmd>, work: &[Sender<Cmd>; 2], wake: &dyn Fn()) -> Result<(), String> {
+/// Hear what IBKR says about orders, positions and profit, and cancel. What new orders need is handed on by `hand`, which is
+/// also told whether the order gets out of a position.
+fn listen(l: &Link, world: &Mutex<World>, tx: Sender<Cmd>, rx: &Receiver<Cmd>, hand: &dyn Fn(Cmd, bool), wake: &dyn Fn()) -> Result<(), String> {
+    let (client, account) = (l.client, &l.account);
     let stand_in = account == "DUSTANDIN";
     // Listen before asking, so nothing falls between the two.
     let updates = client.order_update_stream().map_err(|e| format!("IBKR would not answer: {e}"))?;
@@ -313,7 +310,7 @@ fn listen(client: &Client, world: &Mutex<World>, account: String, tx: Sender<Cmd
                 }
                 Ok(c) => {
                     let out = matches!(&c, Cmd::Price(k) | Cmd::Place { key: k, .. } if take(world).orders.find(k).is_some_and(|q| q.closing));
-                    let _ = work[usize::from(out)].send(c);
+                    hand(c, out);
                 }
                 Err(TryRecvError::Empty) => break,
             }
@@ -380,7 +377,7 @@ fn listen(client: &Client, world: &Mutex<World>, account: String, tx: Sender<Cmd
             let o = &mut take(world).orders;
             match i {
                 Ok(SubscriptionItem::Data(PositionUpdate::Position(p))) => {
-                    if let Some((name, h)) = held(&p, &account) {
+                    if let Some((name, h)) = held(&p, account) {
                         let to = list.as_mut().map_or(&mut o.held, |l| &mut l.1);
                         if h.n == 0.0 { to.remove(&name) } else { to.insert(name, h) };
                     }

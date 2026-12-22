@@ -694,6 +694,14 @@ fn the_pages_say_what_is_not_watched_sent_or_certain() {
     assert_eq!(head(&mut h, &|o| { o.link(false, false); o.paper = Paper::Off }), only(&[1]));
     assert_eq!(head(&mut h, &|o| (o.paper, o.positions_in, o.pnl) = (Paper::Live { account: "DU0000000".into(), stand_in: false }, true, Some(0.0))), only(&[2]));
     assert_eq!(head(&mut h, &|o| o.halt("test", true)), only(&[3, 4]));
+    // Closing goes out only where there is a way.
+    assert_eq!(head(&mut h, &|o| o.link(true, false)), only(&[0, 4]));
+    assert_eq!(head(&mut h, &|o| { o.link(false, false); o.paper = Paper::Off }), only(&[1, 4]));
+    assert_eq!(head(&mut h, &|o| (o.paper, o.positions_in, o.pnl) = (Paper::Live { account: "DU0000000".into(), stand_in: false }, true, Some(0.0))), only(&[3, 4]));
+    // "Only tell me" is on by then, and a click on it stops closing positions too.
+    click(&mut h, Route::Tell.name());
+    assert_eq!(head(&mut h, &|_| ()), only(&[5]));
+    assert_eq!(head(&mut h, &|o| { o.choose(Route::Send); o.halt("test", true) }), only(&[3, 4]));
     click(&mut h, "Stop everything");
     assert_eq!(head(&mut h, &|_| ()), only(&[5]));
     click(&mut h, Route::Tell.name());
@@ -713,11 +721,56 @@ fn the_pages_say_what_is_not_watched_sent_or_certain() {
     (w!(h).shut, w!(h).orders.pnl) = (false, None);
     w!(h).pass(1.1);
     h.run_steps(3);
-    assert!(says(&h, "One alert is watching the market.") && says(&h, "Waits for the paper account"));
+    assert!(says(&h, "Now $600.00, past the limit. Waits for a new price") && says(&h, "Waits for the paper account"));
+    // Ticked while the market is closed and the price past its limit, it will not sell at the open, so no page may say so.
+    w!(h).shut = true;
+    w!(h).eng.change_rule(0, Rule { on: false, ..close });
+    w!(h).eng.change_rule(0, close);
+    w!(h).pass(1.2);
+    h.run_steps(3);
+    assert!(says(&h, "Now $600.00, past the limit. It waits for the next time"));
+    w!(h).shut = false;
+    w!(h).quote(1.3, Book { pb: 59_999.0, qb: 3.0, pa: 60_001.0, qa: 3.0 });
+    let n = w!(h).orders.list.len();
+    w!(h).pass(9.0);
+    h.run_steps(3);
+    assert!(says(&h, "One alert is watching the market.") && says(&h, "Now $600.00, past the limit. It waits for the next time") && w!(h).orders.list.len() == n);
+    // It names the route that such an alert really takes.
+    let more = "Changing one switches it off, so tick it again when it's ready.";
+    assert!(says(&h, &format!("Alerts that trade follow the Orders page, now set to: send it at once. {more}")));
+    w!(h).orders.halt("test", true);
+    h.run_steps(3);
+    assert!(says(&h, &format!("Your loss limit stopped alerts that buy or sell. One that closes a position still follows: send it at once. {more}")));
+    w!(h).orders.stop("test");
+    h.run_steps(3);
+    assert!(says(&h, &format!("Alerts that trade follow the Orders page, now set to: only tell me. {more}")));
     // Nothing is watched any more once the prices have stopped.
     w!(h).link = Link::Failed("gone".into());
     h.run_steps(3);
     assert!(says(&h, "No alert is watching the market. Its prices have stopped."));
+}
+
+#[test]
+fn an_alert_shows_after_an_earlier_one_was_dismissed() {
+    let mut h = open(SIZE, 1);
+    let tell = Rule { on: true, metric: Metric::Price, above: false, level: 590.0, act: Act::Tell, lots: 1.0 };
+    w!(h).eng.set_rules(vec![tell]);
+    // Prices are connected twice, and each time the alert goes off.
+    for mid in [58_000.0, 57_000.0] {
+        {
+            let mut w = w!(h);
+            w.go_live(Source::Ib { symbol: "SPY".into(), stand_in: false }, 60_000.0);
+            for (t, m) in [(0.0, 60_000.0), (120.0, mid)] {
+                w.quote(t, Book { pb: m - 1.0, qb: 3.0, pa: m + 1.0, qa: 3.0 });
+                w.pass(t + 2.0);
+            }
+        }
+        h.run_steps(3);
+        let text = format!("Price is ${:.2}, below your $590.00 limit", mid / 100.0);
+        assert!(h.query_by_label(&text).is_some());
+        click(&mut h, "Dismiss");
+        assert!(h.query_by_label(&text).is_none());
+    }
 }
 
 /// Ask the window to close, and say what the app told the window to do about it.

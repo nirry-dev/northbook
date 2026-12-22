@@ -45,7 +45,12 @@ pub fn show(ui: &mut Ui, w: &mut World, s: &mut Alerts) {
                 ui.label(format!("{} until the models have seen half an hour of prices, {} from now.", if late == 1 { "One alert waits".into() } else { format!("{late} alerts wait") }, match w.minutes() { 1 => "a minute".into(), n => format!("about {n} minutes") }));
             }
             if w.eng.rules.iter().any(|r| r.act.trades()) {
-                ui.label(dim(format!("Alerts that trade follow the Orders page, now set to: {}. Changing one switches it off, so tick it again when it's ready.", w.orders.route.name().to_lowercase())));
+                let (route, out) = (w.orders.route, w.orders.way_out());
+                ui.label(dim(format!("{}: {}. Changing one switches it off, so tick it again when it's ready.", if route == out {
+                    "Alerts that trade follow the Orders page, now set to"
+                } else {
+                    "Your loss limit stopped alerts that buy or sell. One that closes a position still follows"
+                }, out.name().to_lowercase())));
             }
             ui.add_space(8.0);
             rules(ui, w);
@@ -105,8 +110,8 @@ fn rules(ui: &mut Ui, w: &mut World) {
                         let hit = r.on && if r.above { now > r.level } else { now < r.level };
                         let whose = if r.metric == Metric::YourPnl && w.eng.account.is_some() { " in the paper account" } else { "" };
                         let more = match (&waits, hit, r.act.trades()) {
-                            (Some(x), _, _) => format!("{}. {x}", if hit { ", past the limit" } else { "" }),
                             (_, true, true) if w.eng.spent(i) => ", past the limit. It waits for the next time".into(),
+                            (Some(x), _, _) => format!("{}. {x}", if hit { ", past the limit" } else { "" }),
                             (_, true, _) => ", past the limit".into(),
                             (_, false, true) if !r.on => ". Off until you tick it".into(),
                             _ => String::new(),

@@ -108,11 +108,11 @@ pub fn show(ui: &mut Ui, w: &mut World, s: &mut Page, port: u16, proof: &str) ->
                 // A position on its way out is still sold when the loss limit stops everything else.
                 (_, Route::Tell) if !out.is_empty() => format!("Signals are written down. {out} is still being sold."),
                 (_, Route::Practice) if !out.is_empty() => format!("Signals trade inside this app only. {out} is still being sold."),
-                (_, Route::Tell) if o.way_out().paper() => "Signals are written down. Closing a position still goes out.".into(),
-                (_, Route::Tell) => "Signals are written down. Nothing is ordered.".into(),
                 (_, Route::Practice) => "Signals trade inside this app only.".into(),
+                _ if !o.way_out().paper() => "Signals are written down. Nothing is ordered.".into(),
                 _ if o.cut => "TWS has lost its connection to IBKR, so nothing is sent.".into(),
                 _ if !matches!(o.paper, Paper::Live { .. }) => "The paper account isn't connected, so nothing is sent.".into(),
+                (_, Route::Tell) => "Signals are written down. Closing a position still goes out.".into(),
                 (_, Route::Ask) => "Orders wait for your yes.".into(),
                 (_, Route::Hold) => "Orders appear in TWS unsent.".into(),
                 (_, Route::Send) => "Orders go straight to the paper account.".into(),
@@ -136,6 +136,7 @@ fn live(ui: &mut Ui, w: &mut World, proof: &str) -> Option<Tab> {
     let o = &mut w.orders;
     ui.label("When a signal fires");
     let mut r = o.route;
+    // Past the loss limit "Only tell me" is on, and a click on it stops closing positions too.
     if choose(ui, &mut r, &Route::ALL.map(|r| (r, r.name()))) {
         o.choose(r);
     }

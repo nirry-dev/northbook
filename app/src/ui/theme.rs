@@ -143,7 +143,7 @@ pub fn primary(ui: &mut Ui, text: &str) -> Response {
     .inner
 }
 
-/// A row of mutually exclusive choices. Returns true when the choice changed.
+/// A row of mutually exclusive choices. True when one was clicked, even the one that is on.
 pub fn choose<T: PartialEq + Copy>(ui: &mut Ui, now: &mut T, items: &[(T, &str)]) -> bool {
     let mut hit = false;
     ui.horizontal(|ui| {
@@ -153,7 +153,7 @@ pub fn choose<T: PartialEq + Copy>(ui: &mut Ui, now: &mut T, items: &[(T, &str)]
             let on = *now == *v;
             let text = RichText::new(*name).color(if on { DARK } else { INK });
             let r = ui.add(Button::selectable(on, text).frame_when_inactive(true));
-            if r.clicked() && !on {
+            if r.clicked() {
                 *now = *v;
                 hit = true;
             }

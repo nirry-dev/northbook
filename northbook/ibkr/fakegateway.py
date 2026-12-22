@@ -87,11 +87,11 @@ class FakeGateway:
         self.orders, self.requests, self.violations, self.clients = [], [], [], {}
         self.server, self.tasks = None, set()
         self.book, self.done, self.held, self.quotes = {}, [], {}, {}        # orders, executions, shares by contract, live quotes
-        self.cash, self.watch, self.pnl = 0.0, set(), {}
+        self.cash, self.watch, self.pnl, self.streams = 0.0, set(), {}, set()
         # How it is being difficult, and orders it has not acknowledged: see steer()
         self.mute, self.early, self.others, self.queue, self.kept, self.broken = set(), False, {}, [], [], False
         self.deaf = self.block = self.silent = self.frozen = False
-        self.late = self.cut = self.shy = self.slow = 0
+        self.late = self.cut = self.shy = self.slow = self.snap = 0
         self.blind = {}                                  # until when a client's own open orders are missing from its list
 
     async def __aenter__(self):
@@ -246,6 +246,7 @@ class FakeGateway:
             self._last_tbt = {**last, q.contract.conId: now}
             t = asyncio.ensure_future(self._stream(w, q))
             streams[q.reqId] = t
+            self.streams.add(t)
             self.tasks.add(t)
         elif mid == 98:
             t = streams.pop(read("CancelTickByTick").reqId, None)
@@ -344,8 +345,10 @@ class FakeGateway:
         cut SHARES                            fill this many of the next order that is cancelled, as the cancel arrives
         late MS                               report fills and positions this long after the status that counts them
         slow MS                               say nothing about a new order for this long
+        snap MS                               end a snapshot this long after it was asked for
         deaf|block|silent|frozen on|off       ignore cancels, keep lists for later, acknowledge no order, send no quotes
-        outage on|off                         lose the connection to IBKR: say so, and the first three of those at once
+        outage on|off|lost                    lose the connection to IBKR: say so, and the first three of those at once. Lost: it
+                                              is back, and serves no prices that were asked for before
         hang SECONDS                          stop altogether for a while, then go on where it was
         restart [SECONDS]                     cut everyone off, forget held orders, and list open ones only after so long
         expect SYMBOL STATE FILLED OF         fail unless its newest order is like this
@@ -358,13 +361,15 @@ class FakeGateway:
         if what in ("fills", "early", "deaf", "block", "silent", "frozen"):
             setattr(self, what, a[0] == "on")
             self._answer()
-        elif what in ("late", "cut", "slow"):
+        elif what in ("late", "cut", "slow", "snap"):
             setattr(self, what, int(a[0]))
         elif what == "outage":
             self.broken = self.deaf = self.block = self.silent = a[0] == "on"
+            for t in self.streams if a[0] == "lost" else ():
+                t.cancel()
+            code, what = dict(on=(1100, "lost"), off=(1102, "restored - data maintained"), lost=(1101, "restored - data lost"))[a[0]]
             for w in self.clients:
-                self._error(w, -1, *((1100, "Connectivity between IBKR and Trader Workstation has been lost.") if self.deaf else
-                                     (1102, "Connectivity between IBKR and Trader Workstation has been restored - data maintained.")))
+                self._error(w, -1, code, f"Connectivity between IBKR and Trader Workstation has been {what}.")
             while self.queue and not self.deaf:
                 r = self.queue.pop(0)
                 r.state = "Submitted"
@@ -508,7 +513,7 @@ class FakeGateway:
             v, delta = o.worth(spot, dt.datetime.now(NY).date())
             self._send(w, 21, "TickOptionComputation", reqId=q.reqId, tickType=83 if late else 13, tickAttrib=0, impliedVol=VOL, delta=delta, optPrice=v, undPrice=spot)
         if q.snapshot:
-            self._send(w, 57, "TickSnapshotEnd", reqId=q.reqId)
+            asyncio.get_running_loop().call_later(self.snap / 1000, lambda: w in self.clients and self._send(w, 57, "TickSnapshotEnd", reqId=q.reqId))
 
     def _spot(self, symbol):
         b, _, a, _ = self.quote(MASTER[symbol, "USD"][0])
