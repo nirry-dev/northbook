@@ -1,7 +1,7 @@
 //! Where prices come from: the built-in simulator, a recorded day, or ticks from IBKR on this computer.
 //! This connection only reads. Orders go through broker.rs, on a connection of their own.
 
-use crate::engine::{Act, Engine, Lot, Maker, Rule, fee_sell};
+use crate::engine::{Fired, Act, Engine, Lot, Maker, Rule, fee_sell};
 use crate::fmt;
 use crate::options;
 use crate::orders::{Limits, Opt, Orders, Price, Route, Signal, State, now};
@@ -72,6 +72,8 @@ pub struct World {
     pub orders: Orders,
     /// Practice orders waiting for their fill.
     due: Vec<String>,
+    /// Signals waiting for a better moment, and when each fired.
+    later: Vec<(Fired, usize)>,
     old: Option<Book>,
     target: f64,
     own: Option<f64>,
@@ -92,6 +94,11 @@ pub struct LastOrder {
     pub cost: f64,
 }
 
+/// Seconds a signal may wait for a better moment, and the forecast in cents a share that ends the wait.
+/// northbook/real/plan.py tested exactly these.
+pub const WAIT: usize = 60;
+pub const BETTER: f64 = 0.1;
+
 impl World {
     pub fn new(seed: u32, maker: Maker, rules: Vec<Rule>) -> Self {
         World {
@@ -107,6 +114,7 @@ impl World {
             tape: None,
             orders: Orders::new(Route::Tell, Limits::default(), None),
             due: vec![],
+            later: vec![],
             old: None,
             target: 0.0,
             own: None,
@@ -145,35 +153,57 @@ impl World {
 
     /// Turn the rules that just fired into signals, and send each down the chosen route.
     fn react(&mut self) {
+        let (now, with) = (self.eng.now, self.orders.with);
         for f in std::mem::take(&mut self.eng.fired) {
-            let Some(b) = self.eng.book else { continue };
-            let (bid, ask, price, symbol) = (b.pb / 100.0, b.pa / 100.0, self.src.price(), self.src.symbol().to_string());
-            let practice = self.orders.route == Route::Practice;
-            let edge = self.eng.quotes.alpha / 100.0;
-            if f.act == Act::Close && !practice {
-                self.orders.close(&symbol, &f.why, price, bid, ask);
-                continue;
+            if with.wait && !with.options && self.orders.route != Route::Tell && matches!(f.act, Act::Buy | Act::Sell) {
+                self.later.push((f, now));
+            } else {
+                self.signal(f);
             }
-            let lots = match f.act {
-                Act::Buy => f.lots,
-                Act::Sell => -f.lots,
-                Act::Follow => f.lots * edge.signum(),
-                _ => -self.eng.you.q,
-            };
-            if f.act == Act::Close && !self.eng.you.opts.is_empty() {
-                self.sell_options();
-                if lots == 0.0 {
-                    continue;
-                }
+        }
+        let alpha = self.eng.quotes.alpha;
+        let ready = |(f, since): &(Fired, usize)| now >= since + WAIT || BETTER <= if f.act == Act::Buy { alpha } else { -alpha };
+        let (go, stay) = std::mem::take(&mut self.later).into_iter().partition(ready);
+        self.later = stay;
+        for (f, since) in go as Vec<(Fired, usize)> {
+            self.signal(Fired { why: format!("{}. Waited {} s", f.why, now - since), ..f });
+        }
+    }
+
+    /// How many signals are waiting for a better moment, and the seconds left for the first.
+    pub fn later(&self) -> Option<(usize, usize)> {
+        self.later.first().map(|(_, since)| (self.later.len(), (since + WAIT).saturating_sub(self.eng.now)))
+    }
+
+    /// Send one signal down the chosen route.
+    fn signal(&mut self, f: Fired) {
+        let Some(b) = self.eng.book else { return };
+        let (bid, ask, price, symbol) = (b.pb / 100.0, b.pa / 100.0, self.src.price(), self.src.symbol().to_string());
+        let practice = self.orders.route == Route::Practice;
+        let edge = self.eng.quotes.alpha / 100.0;
+        if f.act == Act::Close && !practice {
+            self.orders.close(&symbol, &f.why, price, bid, ask);
+            return;
+        }
+        let lots = match f.act {
+            Act::Buy => f.lots,
+            Act::Sell => -f.lots,
+            Act::Follow => f.lots * edge.signum(),
+            _ => -self.eng.you.q,
+        };
+        if f.act == Act::Close && !self.eng.you.opts.is_empty() {
+            self.sell_options();
+            if lots == 0.0 {
+                return;
             }
-            let key = self.orders.act(&Signal { symbol, shares: 100.0 * lots, why: f.why, price, bid, ask, edge: (f.act == Act::Follow).then_some(edge.abs()) });
-            if self.orders.find(&key).is_some_and(|o| o.state == State::Practised) {
-                if self.orders.with.options && f.act != Act::Close {
-                    self.buy_option(&key, lots);
-                } else {
-                    self.due.push(key);
-                    self.order(lots);
-                }
+        }
+        let key = self.orders.act(&Signal { symbol, shares: 100.0 * lots, why: f.why, price, bid, ask, edge: (f.act == Act::Follow).then_some(edge.abs()) });
+        if self.orders.find(&key).is_some_and(|o| o.state == State::Practised) {
+            if self.orders.with.options && f.act != Act::Close {
+                self.buy_option(&key, lots);
+            } else {
+                self.due.push(key);
+                self.order(lots);
             }
         }
     }

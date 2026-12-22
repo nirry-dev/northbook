@@ -3,7 +3,7 @@
 use northbook::broker::{self, new_york, session};
 use northbook::daily::Daily;
 use northbook::engine::{Act, Fired, Maker, Metric, Rule};
-use northbook::feed::{self, Link, Source, World};
+use northbook::feed::{self, BETTER, Link, Source, WAIT, World};
 use northbook::options;
 use northbook::orders::{Cmd, Held, Limits, Opt, Orders, Paper, Price, Route, Signal, State, day, now, what};
 use northbook::tape::Tape;
@@ -197,6 +197,39 @@ fn an_alert_trades_in_practice() {
     let n = w.orders.list.len();
     w.new_day(4);
     assert_eq!(w.orders.list.len(), n);
+}
+
+#[test]
+fn a_signal_waits_for_a_better_moment() {
+    let mut waits = vec![];
+    for seed in 0..6 {
+        let mut w = World::new(seed, Maker::default(), vec![]);
+        (w.orders.route, w.orders.with.wait) = (Route::Practice, true);
+        w.warm_up();
+        let act = if seed % 2 == 0 { Act::Buy } else { Act::Sell };
+        w.eng.set_rules(rule(act, 1.0));
+        let before = w.orders.list.len();
+        while w.orders.list.len() == before && w.later().is_none() {
+            w.run_for(1.0);
+        }
+        // One second at a time: it goes in the first second whose forecast favours it, and after a minute whatever happens.
+        let (t0, side) = (w.eng.now, if act == Act::Buy { 1.0 } else { -1.0 });
+        let mut n = 0;
+        while w.orders.list.len() == before {
+            assert!(side * w.eng.quotes.alpha < BETTER && n < WAIT, "held too long");
+            w.run_for(1.0);
+            n = w.eng.now - t0;
+        }
+        assert!(side * w.eng.quotes.alpha >= BETTER || n >= WAIT);
+        let q = w.orders.list.last().unwrap();
+        assert!(q.why.contains(". Waited ") && q.buy == (act == Act::Buy), "{}", q.why);
+        waits.push(n);
+        // Closing never waits.
+        w.eng.set_rules(rule(Act::Close, 1.0));
+        w.run_for(3.0);
+        assert_eq!(w.later(), None);
+    }
+    assert!(waits.iter().any(|n| *n > 0), "{waits:?}");
 }
 
 #[test]

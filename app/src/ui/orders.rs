@@ -4,6 +4,7 @@ use super::Tab;
 use super::costs::number;
 use super::theme::*;
 use crate::daily::{self, Daily};
+use crate::lab::Real;
 use crate::engine::Act;
 use crate::feed::{Source, World};
 use crate::fmt::*;
@@ -24,13 +25,16 @@ pub struct Page {
     lab: Option<PathBuf>,
     said: String,
     busy: Option<Receiver<Result<String, Option<String>>>>,
+    /// What waiting for the forecast did on recorded days.
+    proof: String,
 }
 
 impl Page {
-    pub fn new(dir: Option<PathBuf>, capital: f64) -> Page {
+    pub fn new(dir: Option<PathBuf>, capital: f64, real: &Real) -> Page {
         // Tests have no folder of their own and must not see this computer's files.
         let lab = dir.as_ref().and_then(|_| daily::lab());
-        let mut p = Page { daily: false, idea: String::new(), capital, ideas: None, dir, lab, said: String::new(), busy: None };
+        let proof = real.sections.iter().flat_map(|s| &s.rows).find(|r| r.claim.starts_with("Waiting up to a minute")).map_or(String::new(), |r| format!("On recorded days: {}{}.", r.result[..1].to_lowercase(), &r.result[1..]));
+        let mut p = Page { daily: false, idea: String::new(), capital, ideas: None, dir, lab, said: String::new(), busy: None, proof };
         p.read();
         p
     }
@@ -99,7 +103,7 @@ pub fn show(ui: &mut Ui, w: &mut World, s: &mut Page, port: u16) -> Option<Tab> 
             ui.add_space(8.0);
             choose(ui, &mut s.daily, &[(false, "Live signals"), (true, "Daily ideas")]);
             ui.add_space(4.0);
-            if s.daily { daily(ui, &mut w.orders, s) } else { go = live(ui, w) }
+            if s.daily { daily(ui, &mut w.orders, s) } else { go = live(ui, w, &s.proof) }
             waiting(ui, &mut w.orders);
             rule(ui);
             record(ui, &mut w.orders);
@@ -108,7 +112,7 @@ pub fn show(ui: &mut Ui, w: &mut World, s: &mut Page, port: u16) -> Option<Tab> 
     go
 }
 
-fn live(ui: &mut Ui, w: &mut World) -> Option<Tab> {
+fn live(ui: &mut Ui, w: &mut World, proof: &str) -> Option<Tab> {
     let mut go = None;
     let o = &mut w.orders;
     ui.label("When a signal fires");
@@ -131,6 +135,16 @@ fn live(ui: &mut Ui, w: &mut World) -> Option<Tab> {
         } else {
             "A buy signal buys a call, a sell signal buys a put. You can lose what you pay and no more. IBKR lists and quotes the contracts, and live quotes need its options data subscription."
         }));
+    }
+    if !w.orders.with.options && w.orders.route != Route::Tell {
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut w.orders.with.wait, "Wait up to a minute for a better moment").on_hover_text("Holds a buy or a sell until the forecast says the price is about to move against it. Closing a position never waits");
+            ui.label(small(match w.later() {
+                Some((1, s)) => format!("One signal is waiting, {s} s at most."),
+                Some((n, s)) => format!("{n} signals are waiting, the first {s} s at most."),
+                None => proof.to_string(),
+            }));
+        });
     }
     let n = w.eng.rules.iter().filter(|r| r.on && r.act.trades()).count();
     ui.horizontal(|ui| {

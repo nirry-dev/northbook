@@ -26,8 +26,9 @@ This is a research tool, not investment advice.
 | Costs | Price a trade at IBKR Canada and see which checks would stop an order |
 | Alerts | Set limits that tell you, stop the market maker, pause the market or place a trade |
 | Orders | Decide what happens when a signal fires, answer waiting orders, set your limits, trade the lab's daily ideas on paper |
+| Real data | See which of the lab's claims held up on real quotes, older prices, live crypto and scraped data |
 
-Keys: Space plays and pauses, B and S buy and sell, Esc closes a model, Ctrl+1 to Ctrl+6 switch pages.
+Keys: Space plays and pauses, B and S buy and sell, Esc closes a model, Ctrl+1 to Ctrl+7 switch pages.
 
 It connects to IBKR **paper accounts only**, for prices and for orders. Held-back years are included only for the one idea whose held-back years were opened.
 
@@ -54,7 +55,8 @@ A signal is an alert set to buy, sell, trade the 30-second forecast or close a p
 | Leave it in TWS | The order appears in TWS unsent, and you press Transmit there |
 | Send it at once | The order goes to the paper account when it passes every check. This turns itself off each time the app starts |
 
-- **Shares or options.** With "Calls and puts" a buy signal buys a call and a sell signal buys a put, at the expiry and strike you choose. Options are never sold short, so the most a position can lose is what was paid. Practice uses model prices, since no free source quotes options live.
+- **Shares or options.** With "Calls and puts" a buy signal buys a call and a sell signal buys a put, at the expiry and strike you choose. Options are never sold short, so the most a position can lose is what was paid. Practice uses model prices, since no free source quotes options live, and charges a fifth more movement than it expects, about what S&P 500 options have cost.
+- **Better timing.** A buy or sell of shares can wait up to a minute until the 30-second forecast says the price is about to move against it. The Real data page shows what that saved on recorded days.
 - **Your limits** cover the size of one order and one position, orders a day and the day's loss. They are checked before anything is sent. Orders that reduce a position skip those limits.
 - **Every order is a limit order for the day**, written to `orders.jsonl` before it is sent. After a lost connection the app asks IBKR what happened and never sends anything twice.
 - **Daily ideas** can also be saved as a basket file and imported in TWS by hand, which works for any account.
@@ -109,6 +111,33 @@ To try the connection without an account, start the stand-in gateway, then the s
 .venv\Scripts\python.exe -m northbook.lab.signal --update           # what each daily idea wants at the next open
 ```
 
+## Real data
+
+Everything above runs on a simulated market or on daily prices. `northbook/real` tests the same claims on real quotes, on prices from 1929 to 2005, on live crypto prices and on data scraped from the web. Each claim, its measure and its pass mark were committed in [plan.py](northbook/real/plan.py) before the test data was opened. **[Results](runs/real/README.md)**
+
+```powershell
+.venv\Scripts\python.exe -m northbook.collect.iex                  # every IEX quote and trade of the last five days, about 10 GB a day to read
+.venv\Scripts\python.exe -m northbook.collect.tape                 # pack them for the desk, which can then replay them
+.venv\Scripts\python.exe -m northbook.collect.public               # Fed, Bank of Canada, CFTC and Wikipedia
+.venv\Scripts\python.exe -m northbook.collect.kraken --hours 1     # live crypto order books
+.venv\Scripts\python.exe -m northbook.real.ticks --explore         # score the models; northbook/real/ticks.py says how to replay the days first
+.venv\Scripts\python.exe -m northbook.real.old                     # daily ideas on 1929 to 2005
+.venv\Scripts\python.exe -m northbook.real.other                   # scraped signals
+.venv\Scripts\python.exe -m northbook.real.live --hours 1          # paper trade crypto, then --score
+.venv\Scripts\python.exe -m northbook.real.forward                 # write down what each daily idea wants before the open, then --score
+```
+
+| Source | What is free | May it be passed on? |
+|---|---|---|
+| [IEX](https://www.iex.io/legal/hist-data-terms) | Every quote and trade on its own exchange, the next day, for five days | Yes, with its credit line |
+| Federal Reserve, CFTC | Treasury yields, exchange rates, futures positions | Yes, public domain |
+| Bank of Canada, Wikipedia page views | Exchange rates, daily readers | Yes, the bank asks for credit |
+| [Ken French](https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/data_library.html) | US market and industry returns since 1926 | No, statistics and charts only |
+| Kraken | Live order books and trades | No, for your own use |
+| IBKR, Tiingo | Daily prices, with an account or a free key | No |
+
+The data that may be passed on is on the [research branch](https://github.com/nirry-dev/northbook/tree/research/market-data-2026-12-22/data/open). Data provided for free by IEX. By accessing or using IEX Historical Data, you agree to the [IEX Historical Data Terms of Use](https://www.iex.io/legal/hist-data-terms).
+
 ## Layout
 
 | Folder | Contents |
@@ -117,6 +146,7 @@ To try the connection without an account, start the stand-in gateway, then the s
 | `northbook/market` | Event-by-event order-book simulator |
 | `northbook/ibkr` | Connection, request pacing, order guard, fees, stand-in gateway |
 | `northbook/lab` | Prices, idea registry, backtester, pass rules, order-book study |
+| `northbook/collect`, `northbook/real` | Free market data, and the tests on it |
 | `northbook/terminal`, `site` | Live engine, server and page |
 | `app` | Desktop app in Rust |
 | `audit` | A second agent's code, written without seeing the lab's |

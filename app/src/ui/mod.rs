@@ -127,7 +127,7 @@ impl App {
         }
         let lab = Arc::new(Lab::load());
         App {
-            world, ideas: ideas::Ideas::new(&lab), lab, tab: s.tab, port: s.port, orders: orders::Page::new(dir, s.capital), leaving: false, left: false, saved: s, path, save_at: None, desk: Default::default(), exec: Default::default(), costs: Default::default(),
+            world, ideas: ideas::Ideas::new(&lab), orders: orders::Page::new(dir, s.capital, &lab.real), lab, tab: s.tab, port: s.port, leaving: false, left: false, saved: s, path, save_at: None, desk: Default::default(), exec: Default::default(), costs: Default::default(),
             alerts: alerts::Alerts { only: false }, seen: 0, told: 0,
         }
     }

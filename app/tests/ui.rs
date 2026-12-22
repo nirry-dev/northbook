@@ -2,10 +2,11 @@
 
 mod common;
 use common::*;
-use eframe::egui::{Key, Modifiers, vec2};
+use eframe::egui::{Key, Modifiers, ViewportCommand, ViewportEvent, ViewportId, vec2};
 use egui_kittest::kittest::Queryable;
 use northbook::engine::{Act, Maker, Metric, Rule};
 use northbook::feed::{Link, Source};
+use northbook::orders::{Price, Route, Signal, State};
 use northbook::rules::Fx;
 use northbook::ui::{Settings, Tab};
 
@@ -486,4 +487,39 @@ fn the_orders_page_sets_the_route_and_limits() {
     click(&mut h, "Live signals");
     click(&mut h, "Set one up");
     assert_eq!(h.state().tab, Tab::Alerts);
+}
+
+/// Ask the window to close, and say what the app told the window to do about it.
+fn close(h: &mut H) -> Vec<ViewportCommand> {
+    h.input_mut().viewports.entry(ViewportId::ROOT).or_default().events.push(ViewportEvent::Close);
+    h.step();
+    h.output().viewport_output[&ViewportId::ROOT].commands.clone()
+}
+
+#[test]
+fn closing_with_open_orders_asks_first() {
+    let mut h = open(SIZE, 1);
+    assert!(!close(&mut h).contains(&ViewportCommand::CancelClose), "nothing is open, so nothing should stop it");
+    let s = Signal { symbol: "SPY".into(), shares: 5.0, why: "test".into(), price: Price::Ibkr, bid: 715.9, ask: 715.91, edge: None };
+    h.state().world.lock().unwrap().orders.add(&s, 716.27, State::Working, None);
+    assert!(close(&mut h).contains(&ViewportCommand::CancelClose));
+    h.run_steps(2);
+    h.get_by_label("One order is still open");
+    click(&mut h, "Stay");
+    assert!(h.query_by_label("One order is still open").is_none());
+    // Cancelling stops new orders too, and leaves the window open until the broker has answered.
+    close(&mut h);
+    h.run_steps(2);
+    click(&mut h, "Cancel them first");
+    assert!(h.query_by_label("One order is still open").is_none());
+    assert_eq!(h.state().world.lock().unwrap().orders.route, Route::Tell);
+    assert!(close(&mut h).contains(&ViewportCommand::CancelClose));
+    h.run_steps(2);
+    click(&mut h, "Leave them open");
+    assert!(!close(&mut h).contains(&ViewportCommand::CancelClose), "the user has decided");
+    // Once an order is done it no longer holds the window.
+    let mut h = open(SIZE, 1);
+    let k = h.state().world.lock().unwrap().orders.add(&s, 716.27, State::Working, None);
+    h.state().world.lock().unwrap().orders.set(&k, State::Filled, "");
+    assert!(!close(&mut h).contains(&ViewportCommand::CancelClose));
 }

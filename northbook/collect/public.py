@@ -105,7 +105,28 @@ def note(file, **facts):
     have = json.loads(f.read_text(encoding="utf8")) if f.exists() else {}
     have = {k: v for k, v in have.items() if (OPEN / k).exists()}
     have[file.relative_to(OPEN).as_posix()] = dict(facts, collected=dt.date.today().isoformat(), bytes=file.stat().st_size, sha256=hashlib.sha256(file.read_bytes()).hexdigest())
-    f.write_text(json.dumps(dict(sorted(have.items())), indent=1, ensure_ascii=False), encoding="utf8")
+    have = dict(sorted(have.items()))
+    f.write_text(json.dumps(have, indent=1, ensure_ascii=False), encoding="utf8", newline="\n")
+    (OPEN / "README.md").write_text(table(have), encoding="utf8", newline="\n")
+
+
+def table(have):
+    """The list for people, with one line for a file that comes once a day."""
+    rows = {}
+    for k, v in have.items():
+        day = re.search(r"/(\d{8})/", k)
+        name = re.sub(r"(?<=[/_])\d{8}(?=[/.])", "DAY", k) if day else k
+        r = rows.setdefault(name, [v, [], 0])
+        r[1].append(day[1] if day else v["collected"])
+        r[2] += v["bytes"]
+    out = ["# Collected data", "", "What was collected, where it came from and on what terms. `SOURCES.json` adds the date, size and SHA-256 of every file.", "",
+           "Files from IEX carry this credit: “Data provided for free by IEX. By accessing or using IEX Historical Data, you agree to the "
+           "[IEX Historical Data Terms of Use](https://www.iex.io/legal/hist-data-terms).” IEX sees only the few percent of US trading that happens on its own exchange.", "",
+           "| File | What it holds | Dates | Size | Source and terms |", "|---|---|---|---|---|"]
+    for name, (v, days, size) in rows.items():
+        when = f"{len(days)}: {days[0]} to {days[-1]}" if "DAY" in name and len(days) > 1 else days[0] if "DAY" in name else f"collected {days[0]}"
+        out.append(f"| `{name}` | {v['what']} | {when} | {size / 1e6:.1f} MB | [Source]({v['source'].split('?')[0].split('/per-article')[0]}). {v['terms']} |")
+    return "\n".join(out) + "\n"
 
 
 def main():

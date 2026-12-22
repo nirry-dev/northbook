@@ -60,11 +60,13 @@ pub struct With {
     /// Days to expiry to aim for, and how far past the money: 0.02 is 2% out, -0.02 is 2% in.
     pub days: u32,
     pub away: f64,
+    /// Hold a buy or sell of shares for up to a minute, until the forecast turns against waiting.
+    pub wait: bool,
 }
 
 impl Default for With {
     fn default() -> Self {
-        With { options: false, days: 30, away: 0.0 }
+        With { options: false, days: 30, away: 0.0, wait: false }
     }
 }
 

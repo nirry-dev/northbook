@@ -1,6 +1,7 @@
 """The first study's daily ideas on the 79 years before its prices begin.
 
   python -m northbook.real.old
+  python -m northbook.real.old --check            the same on shuffled days, which must find nothing (about a minute)
 
 Ken French's files may be used for statistics and charts but not passed on, so they are downloaded and never stored in
 the repository: https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/data_library.html
@@ -9,7 +10,9 @@ import io
 import json
 import math
 import re
+import sys
 import zipfile
+from concurrent.futures import ProcessPoolExecutor
 import numpy as np
 import pandas as pd
 from numba import njit
@@ -172,6 +175,31 @@ def newey_west(x, lags=10):
     return float(x.mean() / math.sqrt(v / len(x)))
 
 
+def shuffled(seed):
+    """t-statistics before costs when the days are put in random order. Nothing is left to find, so they should average zero."""
+    f, ind, x = load()
+    g = np.random.default_rng(seed)
+    p = g.permutation(len(f))
+    f, ind = (pd.DataFrame(d.to_numpy()[p], d.index, d.columns) for d in (f, ind))
+    for c in x:
+        v = x[c].to_numpy().copy()
+        ok = np.flatnonzero(np.isfinite(v))
+        v[ok] = v[p] if len(ok) == len(v) else v[g.permutation(ok)]
+        x[c] = v
+    W, m = targets(f, ind, x)
+    return [newey_west(daily.beta_adjust(_run(np.ascontiguousarray(w), np.nan_to_num(np.ascontiguousarray(R)))[0], m)[START:]) for w, R in W.values()]
+
+
+def check():
+    with ProcessPoolExecutor(8) as ex:
+        t = np.array(list(ex.map(shuffled, range(16))))
+    out = ROOT / "runs" / "real" / "old.json"
+    d = json.loads(out.read_text())
+    d["shuffled"] = dict(tests=t.size, mean_t=float(t.mean()), sd_t=float(t.std()), above_bar=int((t > 2.8).sum()))
+    out.write_text(json.dumps(d, indent=1))
+    print(d["shuffled"])
+
+
 def main():
     f, ind, x = load()
     W, m = targets(f, ind, x)
@@ -197,4 +225,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    check() if "--check" in sys.argv else main()
