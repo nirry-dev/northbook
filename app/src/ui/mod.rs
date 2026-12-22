@@ -7,6 +7,7 @@ pub mod execution;
 pub mod ideas;
 pub mod orders;
 pub mod plot;
+pub mod real;
 pub mod theme;
 pub mod tiles;
 
@@ -29,9 +30,10 @@ pub enum Tab {
     Costs,
     Alerts,
     Orders,
+    Real,
 }
 
-pub const TABS: [(Tab, &str, Key); 6] = [(Tab::Desk, "Desk", Key::Num1), (Tab::Ideas, "Ideas", Key::Num2), (Tab::Execution, "Execution", Key::Num3), (Tab::Costs, "Costs", Key::Num4), (Tab::Alerts, "Alerts", Key::Num5), (Tab::Orders, "Orders", Key::Num6)];
+pub const TABS: [(Tab, &str, Key); 7] = [(Tab::Desk, "Desk", Key::Num1), (Tab::Ideas, "Ideas", Key::Num2), (Tab::Execution, "Execution", Key::Num3), (Tab::Costs, "Costs", Key::Num4), (Tab::Alerts, "Alerts", Key::Num5), (Tab::Orders, "Orders", Key::Num6), (Tab::Real, "Real data", Key::Num7)];
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -362,6 +364,7 @@ impl eframe::App for App {
             Tab::Execution => execution::show(ui, &self.lab, &mut self.exec),
             Tab::Costs => costs::show(ui, &mut self.costs),
             Tab::Alerts => alerts::show(ui, &mut w, &mut self.alerts),
+            Tab::Real => real::show(ui, &self.lab),
             Tab::Orders => {
                 if let Some(t) = orders::show(ui, &mut w, &mut self.orders, self.port) {
                     self.tab = t;

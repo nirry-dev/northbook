@@ -272,7 +272,7 @@ fn detail(ui: &mut Ui, l: &Lab, s: &mut Ideas, v: &Verdict) {
     let own = j != l.official();
     let xs = |t: usize| year(l, t);
     let y = span(mine.iter().map(|q| &q.1).chain(if own { reg.iter() } else { [].iter() }.map(|q| &q.1)), 0.08);
-    let h = (ui.available_height() - 176.0).clamp(120.0, 330.0);
+    let h = (ui.available_height() - 198.0).clamp(120.0, 330.0);
     let end = if d.official.vault.is_some() { l.dates.len() - 1 } else { l.split };
     let g = plot(ui, vec2(ui.available_width(), h), [46.0, 6.0, 22.0, 24.0], (xs(l.start), xs(end)), y, &format!("Growth of {}", d.claim));
     g.grid_y(4, |v| pct(v, 0));
@@ -314,6 +314,10 @@ fn detail(ui: &mut Ui, l: &Lab, s: &mut Ideas, v: &Verdict) {
     pair(ui, "Registered verdict", d.official_words().into(), INK);
     pair(ui, "Works in", format!("{} of 3 market states", r.regimes), INK);
     pair(ui, "Costs a year", pct(r.cost_year, 1), INK);
+    if let Some(q) = l.real.ideas.get(&d.id) {
+        let [a, b] = &l.real.years;
+        pair(ui, &format!("Sharpe, {a} to {b}"), format!("{}, {}", num(q.sharpe, 2), if q.passes { "passed" } else { "failed" }), if q.passes { TEAL } else { INK });
+    }
     if let Some(q) = &d.official.vault {
         pair(ui, "Sharpe, held-back years", num(q.sharpe, 2), INK);
     } else if r.pass && !o.pass {

@@ -86,6 +86,7 @@ fn shots() {
             tab(h, Tab::Desk);
             account(h);
         }),
+        ("real", |h| tab(h, Tab::Real)),
         ("alerts-trade", |h| {
             tab(h, Tab::Alerts);
             let mut w = h.state().world.lock().unwrap();

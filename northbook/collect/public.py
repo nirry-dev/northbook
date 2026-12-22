@@ -103,6 +103,7 @@ def note(file, **facts):
     """Write a file's origin into the list, replacing what was there."""
     f = OPEN / "SOURCES.json"
     have = json.loads(f.read_text(encoding="utf8")) if f.exists() else {}
+    have = {k: v for k, v in have.items() if (OPEN / k).exists()}
     have[file.relative_to(OPEN).as_posix()] = dict(facts, collected=dt.date.today().isoformat(), bytes=file.stat().st_size, sha256=hashlib.sha256(file.read_bytes()).hexdigest())
     f.write_text(json.dumps(dict(sorted(have.items())), indent=1, ensure_ascii=False), encoding="utf8")
 

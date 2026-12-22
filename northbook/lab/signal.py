@@ -48,12 +48,17 @@ def build(d=None):
     w = World(d["open"][u].to_numpy(), c[u].to_numpy(), d["volume"][u].to_numpy(), c["^IRX"].to_numpy() / 100 / 252, c.index.month.to_numpy())
     W, _ = targets(w)
     known = {t["id"]: t for t in json.loads((ROOT / "runs" / "daily.json").read_text())["trials"]}
+    f = ROOT / "runs" / "real" / "old.json"
+    old = {t["id"]: t for t in json.loads(f.read_text())["ideas"]} if f.exists() else {}
     ideas = []
     for i, fam, claim, *_ in registry.DAILY:
         if W.get(i) is None or fam == "Overnight":              # the blend has no holdings of its own; overnight needs closing orders
             continue
         x = W[i][-1]
-        ideas.append(dict(id=i, family=fam, claim=claim, verdict=verdict(known[i]), weights={s: round(float(v), 6) for s, v in zip(u, x) if abs(v) > 1e-9}))
+        v = verdict(known[i])
+        if i in old:
+            v += f" On prices from 1929 to 2005 it {'passed' if old[i]['passes'] else 'failed too'}, with a Sharpe of {old[i]['sharpe']:.2f}.".replace("of -", "of −")
+        ideas.append(dict(id=i, family=fam, claim=claim, verdict=v, weights={s: round(float(v), 6) for s, v in zip(u, x) if abs(v) > 1e-9}))
     last = c.index[-1]
     return dict(asof=f"{last:%Y-%m-%d}", trade_on=f"{next_session(last):%Y-%m-%d}", close={s: round(float(v), 4) for s, v in c[u].iloc[-1].items()}, ideas=ideas)
 

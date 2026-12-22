@@ -1,0 +1,53 @@
+{
+ "plan": "d4d5fdd8d09b",
+ "tests": [
+  {
+   "id": "worry",
+   "claim": "US shares do worse in the week after more people read about recessions and crashes",
+   "difference": 0.00036036318106943765,
+   "t": 0.18849823095080295,
+   "weeks": 586,
+   "passes": false
+  },
+  {
+   "id": "interest",
+   "claim": "US shares do worse in the week after more people read about the stock market",
+   "difference": -0.0013886940435025464,
+   "t": -0.6719668731387312,
+   "weeks": 586,
+   "passes": false
+  },
+  {
+   "id": "managers",
+   "claim": "US shares do better while asset managers hold unusually many S&P 500 futures",
+   "difference": -0.0007364553023497219,
+   "t": -0.4738719447831863,
+   "weeks": 874,
+   "passes": false
+  },
+  {
+   "id": "funds",
+   "claim": "US shares do worse while hedge funds hold unusually many S&P 500 futures",
+   "difference": 0.0010798547395412272,
+   "t": 0.686988001782817,
+   "weeks": 874,
+   "passes": false
+  },
+  {
+   "id": "funds_fx",
+   "claim": "The Canadian dollar, euro and yen do worse while hedge funds hold unusually many of them",
+   "difference": -0.0003594683409833976,
+   "t": -0.8251520496470447,
+   "weeks": 2622,
+   "passes": false
+  },
+  {
+   "id": "funds_bonds",
+   "claim": "10-year Treasuries do worse while hedge funds hold unusually many of their futures",
+   "difference": -0.0008944735108109753,
+   "t": -1.2815767405721357,
+   "weeks": 874,
+   "passes": false
+  }
+ ]
+}

@@ -5,6 +5,37 @@
 
 use crate::math::*;
 use serde::Deserialize;
+use std::collections::BTreeMap;
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Claim {
+    pub claim: String,
+    pub result: String,
+    pub passed: bool,
+    /// Low, mean and high of the 90% range.
+    pub range: Option<[f64; 3]>,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Section {
+    pub title: String,
+    pub data: String,
+    pub rows: Vec<Claim>,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Older {
+    pub sharpe: f64,
+    pub passes: bool,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+pub struct Real {
+    pub sections: Vec<Section>,
+    /// How each daily idea did on prices from before the first study.
+    pub ideas: BTreeMap<String, Older>,
+    pub years: [String; 2],
+}
 
 #[derive(Deserialize, Clone, Debug)]
 pub struct Official {
@@ -60,6 +91,9 @@ pub struct ExecFacts {
 }
 #[derive(Deserialize, Clone, Debug)]
 pub struct Lab {
+    /// Tests on real data, from northbook/real.
+    #[serde(skip)]
+    pub real: Real,
     pub ideas: Vec<Idea>,
     pub dates: Vec<String>,
     pub start: usize,
@@ -211,6 +245,7 @@ pub fn pbo(r: &[&[f64]]) -> f64 {
 impl Lab {
     pub fn load() -> Lab {
         let mut l: Lab = serde_json::from_slice(include_bytes!("../assets/lab.json")).expect("embedded results");
+        l.real = serde_json::from_slice(include_bytes!("../assets/real.json")).expect("embedded results on real data");
         let raw = include_bytes!("../assets/returns.bin");
         let mut at = 0;
         let mut take = |n: usize| -> Vec<f64> {

@@ -33,13 +33,34 @@ macro_rules! w {
 #[test]
 fn tabs_by_click_and_key() {
     let mut h = open(SIZE, 1);
-    for (t, name) in [(Tab::Ideas, "Ideas"), (Tab::Execution, "Execution"), (Tab::Costs, "Costs"), (Tab::Alerts, "Alerts"), (Tab::Orders, "Orders"), (Tab::Desk, "Desk")] {
+    for (t, name) in [(Tab::Ideas, "Ideas"), (Tab::Execution, "Execution"), (Tab::Costs, "Costs"), (Tab::Alerts, "Alerts"), (Tab::Orders, "Orders"), (Tab::Real, "Real data"), (Tab::Desk, "Desk")] {
         click(&mut h, name);
         assert_eq!(h.state().tab, t);
     }
     h.key_press_modifiers(Modifiers::CTRL, Key::Num4);
     h.run_steps(2);
     assert_eq!(h.state().tab, Tab::Costs);
+}
+
+#[test]
+fn real_data_shows_every_claim() {
+    let mut h = open(SIZE, 1);
+    tab(&mut h, Tab::Real);
+    let r = h.state().lab.real.clone();
+    let rows: Vec<_> = r.sections.iter().flat_map(|s| &s.rows).collect();
+    assert!(rows.len() >= 13);
+    h.get_by_label(&format!("{} of {} claims held up on real data.", rows.iter().filter(|q| q.passed).count(), rows.len()));
+    for q in rows {
+        h.get_by_label(&format!("{}. {}. {}", q.claim, q.result, if q.passed { "Passed" } else { "Failed" }));
+        // A range that passes lies on one side of zero.
+        assert!(!q.passed || q.range.is_none_or(|[lo, _, hi]| lo > 0.0 || hi < 0.0), "{}", q.claim);
+    }
+    // The older evidence is shown with the idea it belongs to.
+    tab(&mut h, Tab::Ideas);
+    let k = h.state().lab.ideas.iter().position(|i| i.id == "T63S").unwrap();
+    h.state_mut().ideas.sel = k;
+    h.run_steps(2);
+    h.get_by_label("Sharpe, 1929 to 2005");
 }
 
 #[test]
@@ -353,7 +374,7 @@ fn a_whole_day_ends_cleanly() {
     let (over, now) = { let w = w.lock().unwrap(); (w.over, w.eng.now) };
     assert!(over && now > 23000);
     h.get_by_label("Simulated market, closed");
-    for t in [Tab::Ideas, Tab::Execution, Tab::Costs, Tab::Alerts, Tab::Orders, Tab::Desk] {
+    for t in [Tab::Ideas, Tab::Execution, Tab::Costs, Tab::Alerts, Tab::Orders, Tab::Real, Tab::Desk] {
         tab(&mut h, t);
     }
     click(&mut h, "New day");
