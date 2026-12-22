@@ -55,6 +55,9 @@ def ticks(d):
         row(c("pays"), cents(p), p["passes"], p if p["trades"] else None),
         row(c("timing"), f"It saved {R['timing']['mean']:.2f} cents a share, between {R['timing']['low']:.2f} and {R['timing']['high']:.2f}, for a wait of {R['timing']['waits']:.0f} seconds"
             if R["timing"]["mean"] > 0 else f"It cost {-R['timing']['mean']:.2f} cents a share", R["timing"]["passes"], R["timing"]),
+        row(c("skill_mid"), f"{r2('skill_mid')}, between midpoint trades" if R["skill_mid"]["mean"] > 0 else f"No. Following it would have been {share(-R['skill_mid']['mean'])} worse than expecting no change", R["skill_mid"]["passes"], R["skill_mid"]),
+        row(c("timing_mid"), f"{abs(R['timing_mid']['mean']):.2f} cents a share {'saved' if R['timing_mid']['mean'] > 0 else 'lost'}, between {two(R['timing_mid']['low'])} and {two(R['timing_mid']['high'])}, on {R['timing_mid']['orders']:,} orders",
+            R["timing_mid"]["passes"], R["timing_mid"]),
         row(c("flow_now"), many("flow_now"), R["flow_now"]["passes"]),
         row(c("flow_next"), many("flow_next"), R["flow_next"]["passes"]),
         row(c("lead"), r2("lead"), R["lead"]["passes"], R["lead"]),

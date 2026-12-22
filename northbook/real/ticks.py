@@ -9,6 +9,8 @@ import argparse
 import json
 import pathlib
 import numpy as np
+import pandas as pd
+import pyarrow.parquet as pq
 from . import plan
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -62,6 +64,21 @@ def timed(x, buy, limit=60, least=0.1):
     return x["t"][s0], side * (px[s0 + 1] - px[go + 1]), go - s0
 
 
+def midpoints(d):
+    """{symbol: (seconds after 9:30, cents)} of the day's IEX trades at half-cent prices, which are national midpoints."""
+    t = pq.read_table(ROOT / "data" / "iex" / f"{d}_trades.parquet").to_pandas()
+    t = t[t.px % 100 == 50]
+    start = pd.Timestamp(f"{d[:4]}-{d[4:6]}-{d[6:]} 09:30", tz="America/New_York").value
+    return {str(s): ((g.t.to_numpy() - start) / 1e9, g.px.to_numpy() / 100) for s, g in t.groupby("s", observed=True)}
+
+
+def soon(m, at, within=5.0):
+    """The first of those trades at or after each second, if it comes soon enough: its place in the list, or -1."""
+    i = np.searchsorted(m[0], at, side="left")
+    j = np.minimum(i, len(m[0]) - 1)
+    return np.where((i < len(m[0])) & (m[0][j] - at <= within), j, -1)
+
+
 def bound(rows, n=5000, seed=1):
     """Mean of the values and its 90% range, resampling half-hour blocks that all funds share.
 
@@ -101,10 +118,11 @@ def _lead(a, s):
 
 def score(days, tuned=None):
     slopes = lead_slopes(plan.EXPLORE)
-    R = {k: [] for k in ("skill", "pays", "timing", "maker", "maker_gross", "stress", "lead", "tuned", "tuned_pays")}
+    R = {k: [] for k in ("skill", "pays", "timing", "skill_mid", "timing_mid", "maker", "maker_gross", "stress", "lead", "tuned", "tuned_pays")}
     table, flow = {}, {}
     for d in days:
         flow[d] = [], []
+        mids = midpoints(d)
         for f in plan.FUNDS:
             x = day(f, d)
             if x is None:
@@ -120,12 +138,22 @@ def score(days, tuned=None):
             gain = np.bincount(b, (yy ** 2 - (yy - a) ** 2) / tot)
             size = np.bincount(b, yy ** 2 / tot)
             R["skill"] += [(d, 1800 * i, gain[i], size[i]) for i in np.unique(b)]
+            p, q = soon(mids[f], sec), soon(mids[f], sec + HOLD)
+            both = (p >= 0) & (q > p)
+            if both.sum() >= 100:
+                u, z = (mids[f][1][q] - mids[f][1][p])[both], a[both]
+                b, tt = (sec[both] // 1800).astype(int), (u ** 2).sum()
+                gain, size = np.bincount(b, (u ** 2 - (u - z) ** 2) / tt), np.bincount(b, u ** 2 / tt)
+                R["skill_mid"] += [(d, 1800 * i, gain[i], size[i]) for i in np.unique(b)]
             tr = trade(x)
             R["pays"] += [(d, t, v, 1.0) for t, v in tr]
             waits = []
             for buy in (True, False):
                 s, saved, w = timed(x, buy)
                 R["timing"] += [(d, a, v, 1.0) for a, v in zip(s, saved)]
+                p, q = soon(mids[f], s + 1), soon(mids[f], s + w + 1)
+                both = (p >= 0) & (q >= 0) & (w > 0)
+                R["timing_mid"] += [(d, a, v, 1.0) for a, v in zip(s[both], (1 if buy else -1) * (mids[f][1][p] - mids[f][1][q])[both])]
                 waits.append(w.mean())
             net, fees, free = x["gate_net"], x["gate_fees"], x["free_net"]
             alt = day(f, d, REPLAY.parent / "replay_tuned") if tuned else None
@@ -154,10 +182,11 @@ def score(days, tuned=None):
                                                 flow=flow[d][0][-1], flow_next=flow[d][1][-1], spread=float(np.median((x["ask"] - x["bid"])[k]))))
     res = {k: bound(v) for k, v in R.items() if v or k == "pays"}
     res["pays"]["trades"] = len(R["pays"])
+    res["timing_mid"]["orders"] = len(R["timing_mid"])
     res["timing"].update(orders=len(R["timing"]), waits=float(np.mean([q["waits"] for v in table.values() for q in v])))
     res["flow_now"] = {d: [float(np.median(v[0])), int(sum(q > 0.5 for q in v[0])), len(v[0])] for d, v in flow.items() if v[0]}
     res["flow_next"] = {d: [float(np.median(v[1])), int(sum(q < 0.02 for q in v[1])), len(v[1])] for d, v in flow.items() if v[1]}
-    for k in ("skill", "timing", "maker", "maker_gross", "stress", "lead", "tuned", "tuned_pays"):
+    for k in ("skill", "timing", "skill_mid", "timing_mid", "maker", "maker_gross", "stress", "lead", "tuned", "tuned_pays"):
         if k in res:
             res[k]["passes"] = bool(res[k]["low"] > 0)
     res["pays"]["passes"] = bool(res["pays"]["trades"] >= 30 and res["pays"]["low"] > 0)

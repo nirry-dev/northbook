@@ -24,7 +24,15 @@ TICKS = dict(
                     measure="A buy and a sell planned at every minute, sent when the forecast says the price will move against them by 0.1 cents or more, or when the minute is up, "
                             "against sending at once. Both reach the market one second later and pay the quote.",
                     passes="lower bound of the mean saving above 0",
-                    added="On 22 December 2026 at 01:33 New York time, after seeing it work on the explored days and before any result from the held-back ones"),
+                    added="On 22 December 2026 at 01:30 New York time, after seeing it work on the explored days and before any result from the held-back ones"),
+        skill_mid=dict(claim="The forecast also predicts prices outside IEX",
+                       measure="The skill measure again, on the move between trades at the midpoint of the best national quotes: the first one within 5 seconds of the forecast, and of 30 seconds later",
+                       why="IEX's quote can lag the wider market, and a forecast of IEX catching up is worth nothing to someone who sees every exchange. IEX fills hidden orders at the national midpoint, "
+                           "at prices that end in half a cent, so those trades show where the wider market was.",
+                       passes="lower bound above 0", added="22 December 2026 at 01:38, after seeing on the explored days that most of the skill and the saving vanish at midpoint trades"),
+        timing_mid=dict(claim="The saving from waiting is there at prices outside IEX too",
+                        measure="The timing measure for orders that waited, from the first national midpoint trade within 5 seconds of each moment", passes="lower bound of the mean saving above 0",
+                        added="With skill_mid"),
         maker=dict(claim="The default market maker earns more than its fees", measure="Net result per fund-day of the desk's default maker", passes="lower bound of the mean above 0"),
         maker_gross=dict(claim="Before fees, the default maker earns the spread it quotes", measure="The same with fees added back", passes="lower bound of the mean above 0"),
         stress=dict(claim="Standing down when stress is likely improves the maker", measure="Net result with the rule less net result without it", passes="lower bound of the mean above 0"),
