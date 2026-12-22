@@ -228,6 +228,19 @@ OPTIONS_AGAIN = dict(
     dearer="For all twelve choices on both days, one contract at a time, and as a number for ten contracts",
 )
 
+# ---- An addition, 22 December 2026, 10:50 am, after the explored days and before any recording of STRICT was scored ----
+
+FORECAST = dict(
+    why="On the explored days the forecast from four signals explained less than one of its signals alone, the balance of the book: 1.8% against 3.2% on IEX and 5.6% against 6.2% on Nasdaq. "
+        "The other three added more noise than they told. In the app's simulated market they help",
+    change="The app now fits both, with the largest 1% of moves cut to the size of the next largest, and uses whichever forecast has been closer so far in the session. "
+           "This was chosen on the explored days and on simulated markets, where it explains 3.2%, 6.1% and 6.7%",
+    tested="The claims of DESK and TICKS are tested on the changed app, except the one about fusion, which is about the old fit. The recorded signals let it be repeated exactly",
+    better=dict(claim="The changed forecast beats the one before it", measure="Its R-squared less that of the old fit"),
+    chosen=dict(best="f3", limit=0.7),
+    flow_next="Measured like flow, with the slope of the next ten seconds' moves over the hour before. It holds when the whole range is below 0.02",
+)
+
 
 def digest():
     """Of the first plan, as stored with its results."""
@@ -235,4 +248,4 @@ def digest():
 
 
 def digest2():
-    return hashlib.sha256(json.dumps([STRICT, DESK, CRYPTO_AGAIN, OLD_AGAIN, OPTIONS_AGAIN], sort_keys=True).encode()).hexdigest()[:12]
+    return hashlib.sha256(json.dumps([STRICT, DESK, CRYPTO_AGAIN, OLD_AGAIN, OPTIONS_AGAIN, FORECAST], sort_keys=True).encode()).hexdigest()[:12]
