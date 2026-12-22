@@ -1,6 +1,6 @@
 # Northbook
 
-> **Research branch.** It adds collected market data, the scripts that collected it, and tests of the lab's claims on it. Start with [the data](data/open/README.md) or [the results](runs/real/README.md), or see [which market data is free](docs/free-market-data.md) and [which APIs take orders](docs/trading-apis.md) from Canada. The paper orders for each open are fixed beforehand by the fingerprints in [runs/forward](runs/forward/SHA256SUMS).
+> **Research branch.** It is the main branch plus the collected market data that may be passed on. Start with [the data](data/open/README.md) or [the results](runs/real/README.md), or see [which market data is free](docs/free-market-data.md) and [which APIs take orders](docs/trading-apis.md) from Canada. The paper orders for each open are fixed beforehand by the fingerprints in [runs/forward](runs/forward/SHA256SUMS).
 
 A quant research lab: ten market models, an order-book simulator, an Interactive Brokers connection that follows IBKR Canada's rules, and a backtester that measures how often it fools itself.
 
