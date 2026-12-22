@@ -50,26 +50,33 @@ def ticks(d, title="The desk's models on recorded US quotes", source="every quot
     more = lambda k: f"A difference of ${R[k]['mean']:,.0f} a fund a day, between ${R[k]['low']:,.0f} and ${R[k]['high']:,.0f}".replace("$-", "−$")
     pick = plan.TICKS["tuned_pick"]
     days = [dt.datetime.strptime(x, "%Y%m%d") for x in d["days"]]
-    return dict(title=title, data=f"17 funds, {source}, {' and '.join([', '.join(str(x.day) for x in days[:-1]), str(days[-1].day)])} December {days[-1].year}", rows=[
-        row(c("skill"), r2("skill"), R["skill"]["passes"], R["skill"]),
+    rows = [
+        row(c("skill"), r2("skill") if R["skill"]["mean"] > 0 else f"No. Following it would have been {share(-R['skill']['mean'])} worse than expecting no change", R["skill"]["passes"], R["skill"]),
         row(c("pays"), cents(p), p["passes"], p if p["trades"] else None),
         row(c("timing"), f"It saved {R['timing']['mean']:.2f} cents a share, between {R['timing']['low']:.2f} and {R['timing']['high']:.2f}, for a wait of {R['timing']['waits']:.0f} seconds"
             if R["timing"]["mean"] > 0 else f"It cost {-R['timing']['mean']:.2f} cents a share", R["timing"]["passes"], R["timing"]),
-        row(c("skill_mid"), f"{r2('skill_mid')}, between midpoint trades" if R["skill_mid"]["mean"] > 0 else f"No. Following it would have been {share(-R['skill_mid']['mean'])} worse than expecting no change", R["skill_mid"]["passes"], R["skill_mid"]),
-        row(c("timing_mid"), f"{abs(R['timing_mid']['mean']):.2f} cents a share {'saved' if R['timing_mid']['mean'] > 0 else 'lost'}, between {two(R['timing_mid']['low'])} and {two(R['timing_mid']['high'])}, on {R['timing_mid']['orders']:,} orders",
-            R["timing_mid"]["passes"], R["timing_mid"]),
         row(c("flow_now"), many("flow_now"), R["flow_now"]["passes"]),
         row(c("flow_next"), many("flow_next"), R["flow_next"]["passes"]),
-        row(c("lead"), r2("lead"), R["lead"]["passes"], R["lead"]),
-        row(c("maker"), day("maker"), R["maker"]["passes"], R["maker"]),
+        row(c("lead"), r2("lead"), R["lead"]["passes"], R["lead"])]
+    if "skill_mid" in R:
+        rows[3:3] = [row(c("skill_mid"), f"{r2('skill_mid')}, between midpoint trades" if R["skill_mid"]["mean"] > 0 else f"No. Following it would have been {share(-R['skill_mid']['mean'])} worse than expecting no change", R["skill_mid"]["passes"], R["skill_mid"]),
+        row(c("timing_mid"), f"{abs(R['timing_mid']['mean']):.2f} cents a share {'saved' if R['timing_mid']['mean'] > 0 else 'lost'}, between {two(R['timing_mid']['low'])} and {two(R['timing_mid']['high'])}, on {R['timing_mid']['orders']:,} orders",
+            R["timing_mid"]["passes"], R["timing_mid"])]
+    if "maker" in R:
+        rows += [row(c("maker"), day("maker"), R["maker"]["passes"], R["maker"]),
         row(c("maker_gross"), day("maker_gross"), R["maker_gross"]["passes"], R["maker_gross"]),
         row(c("stress"), more("stress"), R["stress"]["passes"], R["stress"]),
         row(c("tuned"), more("tuned"), R["tuned"]["passes"], R["tuned"]),
-        row(f"{c('tuned_pays')} (risk aversion {pick['gamma']}, {pick['lots']} lot)", day("tuned_pays"), R["tuned_pays"]["passes"], R["tuned_pays"])])
+        row(f"{c('tuned_pays')} (risk aversion {pick['gamma']}, {pick['lots']} lot)", day("tuned_pays"), R["tuned_pays"]["passes"], R["tuned_pays"])]
+    return dict(title=title, data=f"17 funds, {source}, {' and '.join([', '.join(str(x.day) for x in days[:-1]), str(days[-1].day)])} {days[-1]:%B %Y}", rows=rows)
 
 
 def nasdaq(d):
     return ticks(d, "The same models on Nasdaq, where quotes keep up with the market", "best prices and trades rebuilt from every order on Nasdaq", "the national midpoint")
+
+
+def nbbo(d):
+    return ticks(d, "The forecast at the best prices in the country", "the best quotes and all trades of every US exchange")
 
 
 def old(d):
@@ -95,6 +102,15 @@ def other(d):
     return dict(title="Signals scraped from the web", data="Readers of nine Wikipedia articles since 2015, and futures positions published by the CFTC since 2006, against next week's returns", rows=rows)
 
 
+def options(d):
+    T, p, q = plan.OPTIONS["tests"], d["results"]["practice"], d["results"]["dearer"]
+    cents = lambda v: f"{100 * v:.0f} cents"
+    day = dt.datetime.strptime(d["day"], "%Y%m%d")
+    return dict(title="What SPY options really cost to trade", data=f"The best quotes of every US options exchange on one day, {day.day} {day:%B %Y}: {p['contracts']} calls and puts for the {p['of']} choices the app offers", rows=[
+        row(T["practice"]["claim"], f"For {p['choices']} of {p['of']} choices. At worst they charged {cents(p['worst']['assumed'])} where the real spread was {cents(p['worst']['spread'])}, but for {p['too_wide']} of {p['contracts']} contracts more than twice the real one", p["passes"]),
+        row(T["dearer"]["claim"], f"For {q['choices']} of {q['of']} choices, and typically {q['times']:.1f} times as much: ${q['option']:.2f} in and out against ${q['shares']:.2f}", q["passes"])])
+
+
 def crypto(d):
     rows = []
     for k in ("pressure", "catch_up"):
@@ -110,7 +126,7 @@ def crypto(d):
 
 
 def build():
-    out = dict(sections=[f(d) for f, d in ((ticks, got("ticks")), (nasdaq, got("nasdaq")), (crypto, got("crypto")), (old, got("old")), (other, got("other"))) if d])
+    out = dict(sections=[f(d) for f, d in ((nbbo, got("nbbo")), (ticks, got("ticks")), (nasdaq, got("nasdaq")), (options, got("options")), (crypto, got("crypto")), (old, got("old")), (other, got("other"))) if d])
     for s in out["sections"]:
         for r in s["rows"]:
             r["claim"] = r["claim"][0].upper() + r["claim"][1:]
