@@ -273,6 +273,10 @@ impl World {
     /// Send one signal down the chosen route.
     fn signal(&mut self, f: Fired) {
         if self.eng.book.is_none() {
+            // Alerts need prices to fire, so this is no more than a moment after a connection came up.
+            if f.act == Act::Close && self.orders.route.paper() {
+                self.orders.warn(&format!("{} was not closed. It has no quote yet", self.src.symbol()));
+            }
             return;
         }
         let practice = self.orders.route == Route::Practice;

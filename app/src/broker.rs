@@ -513,7 +513,7 @@ fn place(l: &mut Link, world: &Mutex<World>, key: &str, hold: bool) {
         let o = &mut take(world).orders;
         if let Some(q) = o.find(key).filter(waits) {
             q.sent = 0;
-            if e == SLOW { o.slow(key) } else { o.set(key, State::Refused, e) }
+            if e == SLOW { o.later(key, SLOW) } else { o.set(key, State::Refused, e) }
         }
     }
 }
@@ -570,7 +570,7 @@ fn price(l: &mut Link, world: &Mutex<World>, key: &str) {
     match r {
         // Everything may have been stopped while IBKR was looking.
         _ if o.find(key).is_none_or(|q| q.state != State::Pricing) => {}
-        Err(e) if e == SLOW => o.slow(key),
+        Err(e) if e == SLOW => o.later(key, SLOW),
         Err(e) => o.set(key, State::Refused, e),
         Ok(p) => {
             let q = o.find(key).unwrap();

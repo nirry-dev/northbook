@@ -402,6 +402,8 @@ pub struct Orders {
     pub alarm: Option<String>,
     pub file: Option<PathBuf>,
     exits: Vec<Exit>,
+    /// Closes that have nothing on sale yet, as orders for nothing. They are only in the file, for the next start to tell of.
+    marks: Vec<Order>,
     run: String,
     made: u32,
 }
@@ -455,6 +457,8 @@ impl Orders {
                 }
             }
         }
+        // A close without a sale: over, or still wanted when Northbook closed.
+        list.retain(|o| !(o.closing && o.qty == 0.0) || o.state == State::Waiting);
         let (mut exits, mut held, mut over) = (vec![], vec![], vec![]);
         for o in &mut list {
             let under_way = o.closing && (o.state.open() && o.state != State::Held || matches!(o.state, State::Waiting | State::Pricing));
@@ -463,6 +467,7 @@ impl Orders {
                 State::Held if !o.unwanted => o.note = UNSENT.into(),
                 State::Held => {}
                 State::Sending if o.id.is_none() => (o.state, o.note, o.sent) = (State::Cancelled, "Northbook closed before it was sent".into(), 0),
+                State::Waiting if o.closing && o.qty == 0.0 => (o.state, o.note) = (State::Expired, "Northbook closed before anything was sold".into()),
                 s if s.open() && o.unwanted => o.state = State::Unknown,
                 s if s.open() => (o.state, o.note) = (State::Unknown, "Northbook closed while this was open. Connect the paper account to see what happened".into()),
                 State::Waiting | State::Pricing => (o.state, o.note) = (State::Expired, "Northbook closed before you answered".into()),
@@ -474,13 +479,15 @@ impl Orders {
             }
             if under_way {
                 held.push(o.symbol.clone());
+            }
+            if under_way && o.qty > 0.0 {
                 exits.push(Exit { symbol: o.symbol.clone(), what: Some(o.what()), why: o.why.clone(), price: o.price, route, since: now(), rounds: ROUNDS, key: Some(o.key.clone()), last: Some("Northbook closed while it was being sold".into()) });
             }
         }
         // Sending without asking is switched on by hand each time the app opens.
         let route = if route == Route::Send { Route::Ask } else { route };
         let run = format!("{:x}", now() & 0xffffff);
-        let mut o = Orders { route, with: With::default(), limits: limits.tidy(), list, paper: Paper::Off, held: BTreeMap::new(), positions_in: false, moved: BTreeMap::new(), cut: false, stopped: false, pnl: None, send: None, wish: None, alarm: None, file, exits, run, made: 0 };
+        let mut o = Orders { route, with: With::default(), limits: limits.tidy(), list, paper: Paper::Off, held: BTreeMap::new(), positions_in: false, moved: BTreeMap::new(), cut: false, stopped: false, pnl: None, send: None, wish: None, alarm: None, file, exits, marks: vec![], run, made: 0 };
         o.trim(300);
         // Written down, so that the next start does not bring these up again.
         over.iter().for_each(|q| { o.save(q); });
@@ -593,6 +600,12 @@ impl Orders {
         }
     }
 
+    /// Whether IBKR is about to list the positions, as it does a moment after a connection comes up or comes back. A way out
+    /// waits for that.
+    fn listing(&self) -> bool {
+        matches!(self.paper, Paper::Live { .. }) && !self.cut && !self.positions_in
+    }
+
     /// What the user's yes to an order has to wait for, or none. Given now, it would only be refused.
     pub fn unready(&self, closing: bool) -> Option<&'static str> {
         self.away().or((!closing && self.pnl.is_none()).then_some(UNCHECKED))
@@ -670,7 +683,7 @@ impl Orders {
             return false;
         }
         if let Some(why) = self.refuse(&o) {
-            self.set(key, State::Refused, why);
+            self.decline(&o, &why);
             return false;
         }
         let o = self.find(key).unwrap();
@@ -768,10 +781,15 @@ impl Orders {
         let Some(o) = self.find(k).cloned() else { return };
         let route = self.route_of(&o);
         if let Some(why) = self.refuse(&o) {
-            self.set(k, State::Refused, why);
+            self.decline(&o, &why);
         } else if route > Route::Ask {
             self.release(k, route == Route::Hold);
         }
+    }
+
+    /// Turn an order down, for good or until IBKR has listed the positions.
+    fn decline(&mut self, o: &Order, why: &str) {
+        if o.closing && self.listing() { self.later(&o.key, why) } else { self.set(&o.key, State::Refused, why) }
     }
 
     /// The user picks another route. Positions on their way out follow it from their next sale on.
@@ -790,7 +808,7 @@ impl Orders {
         }
         // Asked before anything is cancelled for it. What happens at invented prices is no reason to worry about the account.
         let real = !matches!(price, Price::Simulated | Price::Recorded);
-        if let Some(no) = self.away().filter(|_| real).or(self.foreign(price)) {
+        if let Some(no) = self.away().filter(|_| real && !self.listing()).or(self.foreign(price)) {
             self.remark(&s, State::Refused, no);
             if real {
                 self.warn(&format!("{symbol} was not closed. {no}"));
@@ -829,6 +847,29 @@ impl Orders {
             if e.symbol != symbol || e.price != price || !self.step(n, e, bid, ask) {
                 n += 1;
             }
+        }
+        self.jot();
+    }
+
+    /// Write down each close that has nothing on sale, and when that is over.
+    fn jot(&mut self) {
+        let on_sale = |k: &String| self.list.iter().rev().find(|o| o.key == *k).is_some_and(|o| o.state.open() || matches!(o.state, State::Waiting | State::Pricing));
+        let mut idle: Vec<_> = self.exits.iter().filter(|e| e.route.paper() && e.last.is_none() && !e.key.as_ref().is_some_and(on_sale)).map(|e| (e.symbol.clone(), e.why.clone(), e.price)).collect();
+        idle.dedup_by(|a, b| a.0 == b.0);
+        if idle.is_empty() && self.marks.is_empty() {
+            return;
+        }
+        let (on, over): (Vec<_>, Vec<_>) = std::mem::take(&mut self.marks).into_iter().partition(|m| idle.iter().any(|i| i.0 == m.symbol));
+        self.marks = on;
+        for m in over {
+            self.save(&Order { state: State::Skipped, ..m });
+        }
+        for (symbol, why, price) in idle.into_iter().filter(|i| !self.marks.iter().any(|m| m.symbol == i.0)).collect::<Vec<_>>() {
+            let k = self.add(&Signal { symbol, shares: 0.0, why, price, bid: 0.0, ask: 0.0, edge: None }, 0.0, State::Waiting, None);
+            let m = Order { closing: true, ..self.list.pop().unwrap() };
+            debug_assert_eq!(m.key, k);
+            self.save(&m);
+            self.marks.push(m);
         }
     }
 
@@ -928,7 +969,7 @@ impl Orders {
             _ => None,
         };
         for (k, (state, why)) in self.list.iter().filter_map(|o| Some((o.key.clone(), late(o)?))).collect::<Vec<_>>() {
-            if state == State::Cancelled { self.slow(&k) } else { self.set(&k, state, why) }
+            if state == State::Cancelled { self.later(&k, why) } else { self.set(&k, state, why) }
         }
         let mut n = 0;
         for o in self.list.iter_mut().filter(|o| o.unwanted && !o.late && o.state.open() && o.asked > 0 && at - o.asked > ANSWER) {
@@ -970,13 +1011,14 @@ impl Orders {
                 }
             }
         }
+        self.jot();
     }
 
-    /// Give up on an order that IBKR has not looked up in time.
-    pub fn slow(&mut self, key: &str) {
+    /// Drop an order that could not leave now, and why. What it was to close is offered again as soon as that can be done.
+    pub fn later(&mut self, key: &str, why: &str) {
         if let Some(o) = self.find(key) {
             (o.sent, o.unwanted) = (0, true);
-            self.set(key, State::Cancelled, SLOW);
+            self.set(key, State::Cancelled, why);
         }
     }
 
@@ -1051,6 +1093,7 @@ impl Orders {
         } else if lost > 0 {
             self.warn(&format!("IBKR can't be reached, so {n} may still be open there. Cancel {it} in TWS, or connect again and Northbook does"));
         }
+        self.jot();
     }
 
     /// Today's loss, once it is past the limit and anything could still add to it.
@@ -1243,5 +1286,6 @@ impl Orders {
                 _ => self.set(&k, State::Unknown, "The connection closed while this was open. Reconnect to see what happened"),
             }
         }
+        self.jot();
     }
 }

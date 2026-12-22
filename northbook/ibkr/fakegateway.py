@@ -14,10 +14,13 @@ from dataclasses import dataclass
 import datetime as dt
 import functools
 import importlib
+import json
 import math
+import os
 import struct
 import time
 from zoneinfo import ZoneInfo
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")       # its maths needs no threads, and they would claim 1.4 GB
 import numpy as np
 from ..market import sim
 from .rules import Fees
@@ -80,12 +83,13 @@ class FakeGateway:
         self.port, self.account, self.scale, self.speed, self.seed = port, account, scale, speed, seed
         self.price, self.session, self.fills, self.delayed = symbol_price, session, fills, delayed
         self.options, self.kind = {}, {}                 # contract id -> Opt, and the kind of data each client asked for
+        self.tapes = {}                                  # contract id -> its simulated session, made once
         self.orders, self.requests, self.violations, self.clients = [], [], [], {}
         self.server, self.tasks = None, set()
         self.book, self.done, self.held, self.quotes = {}, [], {}, {}        # orders, executions, shares by contract, live quotes
         self.cash, self.watch, self.pnl = 0.0, set(), {}
         # How it is being difficult, and orders it has not acknowledged: see steer()
-        self.mute, self.early, self.others, self.queue = set(), False, {}, []
+        self.mute, self.early, self.others, self.queue, self.kept, self.broken = set(), False, {}, [], [], False
         self.deaf = self.block = self.silent = self.frozen = False
         self.late = self.cut = self.shy = 0
         self.blind = {}                                  # until when a client's own open orders are missing from its list
@@ -152,11 +156,14 @@ class FakeGateway:
             if self.shy:
                 self.blind[w] = now + self.shy
                 asyncio.get_running_loop().call_later(self.shy, lambda: [self._show(r, w) for r in self.book.values() if r.state in WORKING and r.client == me])
+            if self.broken:
+                self._error(w, -1, 2110, "Connectivity between Trader Workstation and server is broken. It will be restored automatically.")
             self._send(w, 15, "ManagedAccounts", accountsList=",".join([self.account, *sorted({a for a, _ in self.others})]))
         elif mid == 8:
             self._send(w, 9, "NextValidId", orderId=self._top(self.clients[w]) + 1)
         elif mid in (5, 7, 16, 61) and self.block:
-            pass
+            # TWS answers these once it can, and several requests for the open orders with one list.
+            self.kept = [k for k in self.kept if not (k[0] is w and k[1] == mid and mid != 7)] + [(w, mid, raw, streams, hist)]
         elif mid == 61:
             for cid in self.held:
                 self._position(w, cid)
@@ -322,25 +329,29 @@ class FakeGateway:
         mute [SYMBOL ...]                     never answer lookups of these, as TWS has been seen to do
         transmit                              press Transmit on every held order
         drop SYMBOL                           cancel its working orders by hand
-        edit SYMBOL SHARES                    change the size of its open orders by hand
+        edit SYMBOL SHARES                    change the size of its open purchases by hand
         hold SYMBOL CURRENCY SHARES COST [ACCOUNT]   change a position by hand, or one in another account
         part SYMBOL SHARES                    fill exactly this many of its working orders, at their limit
         cut SHARES                            fill this many of the next order that is cancelled, as the cancel arrives
         late MS                               report fills and positions this long after the status that counts them
-        deaf|block|silent|frozen on|off       ignore cancels, leave lists unanswered, acknowledge no order, send no quotes
+        deaf|block|silent|frozen on|off       ignore cancels, keep lists for later, acknowledge no order, send no quotes
         outage on|off                         lose the connection to IBKR: say so, and the first three of those at once
         hang SECONDS                          stop altogether for a while, then go on where it was
         restart [SECONDS]                     cut everyone off, forget held orders, and list open ones only after so long
         expect SYMBOL STATE FILLED OF         fail unless its newest order is like this
         have SYMBOL SHARES                    fail unless this many are held
+        holdings                              everything that is held, as JSON
+        idle                                  fail while any order is open or unsent
+        hangup CLIENT                         cut one program off, and keep everything it had
         """
         what, *a = line.split()
         if what in ("fills", "early", "deaf", "block", "silent", "frozen"):
             setattr(self, what, a[0] == "on")
+            self._answer()
         elif what in ("late", "cut"):
             setattr(self, what, int(a[0]))
         elif what == "outage":
-            self.deaf = self.block = self.silent = a[0] == "on"
+            self.broken = self.deaf = self.block = self.silent = a[0] == "on"
             for w in self.clients:
                 self._error(w, -1, *((1100, "Connectivity between IBKR and Trader Workstation has been lost.") if self.deaf else
                                      (1102, "Connectivity between IBKR and Trader Workstation has been restored - data maintained.")))
@@ -348,6 +359,7 @@ class FakeGateway:
                 r = self.queue.pop(0)
                 r.state = "Submitted"
                 self._show(r)
+            self._answer()
         elif what == "hang":
             time.sleep(float(a[0]))
         elif what == "restart":
@@ -358,7 +370,7 @@ class FakeGateway:
                 w.close()
         elif what == "edit":
             for r in self.book.values():
-                if r.state in (*WORKING, "Held") and r.contract.symbol == a[0]:
+                if r.state in (*WORKING, "Held") and r.contract.symbol == a[0] and r.order.action == "BUY":
                     r.order.totalQuantity = a[1]
                     if r.state in WORKING:
                         self._show(r)
@@ -374,6 +386,16 @@ class FakeGateway:
             n = self.held.get(MASTER[a[0], "USD"][0], (0, 0))[0]
             if n != float(a[1]):
                 raise ValueError(f"{n:g}")
+        elif what == "holdings":
+            of = {cid: (o.symbol, o.expiry, o.strike, o.call) for cid, o in self.options.items()}
+            return json.dumps([[*of.get(c, (self._describe(c)["symbol"], "", 0.0, False)), n] for c, (n, _) in self.held.items() if n])
+        elif what == "idle":
+            left = [r.state for r in self.book.values() if r.state in (*WORKING, "Held", "ApiPending")]
+            if left:
+                raise ValueError(left)
+        elif what == "hangup":
+            for w in [w for w, c in self.clients.items() if c == int(a[0])]:
+                w.close()
         elif what == "mute":
             self.mute = set(a)
         elif what == "transmit":
@@ -395,6 +417,12 @@ class FakeGateway:
                 self._position(w, cid, who)
         else:
             raise ValueError(line)
+
+    def _answer(self):
+        while self.kept and not self.block:
+            w, *q = self.kept.pop(0)
+            if w in self.clients:
+                self._handle(w, *q)
 
     def _to(self, r):
         return next((w for w, c in self.clients.items() if c == r.client), None)
@@ -593,7 +621,10 @@ class FakeGateway:
     async def _stream(self, w, q):
         """Replay a simulated session, as quotes or as trades, at `speed` times real time."""
         cid = q.contract.conId
-        tape = await asyncio.to_thread(sim.session, 23400, self.seed, None, self.last(cid) * 100)
+        if cid not in self.tapes:
+            self.tapes[cid] = asyncio.ensure_future(asyncio.to_thread(sim.session, 23400, self.seed, None, self.last(cid) * 100))
+        # Shared, so it goes on for the others when this program leaves.
+        tape = await asyncio.shield(self.tapes[cid])
         start = getattr(self, "_t0", None) or time.time()
         self._t0 = start
         trades = q.tickType in ("AllLast", "Last")
@@ -625,8 +656,7 @@ async def _main(port, speed, session, delayed, steer):
         async def listen(r, w):
             while line := await r.readline():
                 try:
-                    g.steer(line.decode())
-                    w.write(b"ok\n")
+                    w.write((g.steer(line.decode()) or "ok").encode() + b"\n")
                 except (ValueError, KeyError, IndexError) as e:
                     w.write(f"{e!r}\n".encode())
             w.close()
