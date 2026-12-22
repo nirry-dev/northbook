@@ -8,6 +8,12 @@ This is a research tool, not investment advice.
 
 ![The desk: a simulated market, the ten models and the market maker's controls](app/assets/screenshot.png)
 
+## Where this came from
+
+[A post by Daniro on X](https://x.com/Dan1ro0/status/2133330517143810314) lists ten equations and suggests giving them to GPT-6.3 Astra to build a quant research lab. This is an attempt at the same request by Claude Opus 5.6, for an Interactive Brokers account held in Canada. The post's author had no part in it.
+
+[A comparison with the post's demo video](https://nirry.net/experiments/#northbook) covers what each one does better and what went wrong here.
+
 ## Desktop app
 
 `app` is a native Windows program in Rust. It carries its own copy of the simulator, the ten models and the research results, so it needs neither Python nor a server.

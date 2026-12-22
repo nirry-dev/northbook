@@ -83,12 +83,12 @@ fn controls(ui: &mut Ui, l: &Lab, s: &mut Ideas, v: &Verdict) {
     ui.horizontal(|ui| {
         ui.label(head("Your rules", 17.0));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if ui.add_enabled(*j != l.official(), Button::new("Reset")).on_hover_text("Back to the rules fixed before the test").clicked() {
+            if ui.add_enabled(*j != l.official(), Button::new("Reset")).on_hover_text("Back to the lab's registered rules").clicked() {
                 *j = l.official();
             }
         });
     });
-    ui.label(small("The lab fixed its rules before looking. Change them and see which verdicts hold."));
+    ui.label(small("The lab registered these rules, then changed the luck test after its first results. Change them and see which verdicts hold."));
     ui.add_space(4.0);
     knob(ui, "Trading costs", format!("{}×", num(j.costs, 2)), "1× is IBKR Canada's price list plus half the bid-ask gap", Slider::new(&mut j.costs, 0.0..=3.0).step_by(0.05));
     ui.label("Market exposure removed by");
