@@ -2170,6 +2170,12 @@ fn new_york_time_and_market_hours() {
                       ("2026-11-01 05:59", "2026-11-01 01:59"), ("2026-11-01 06:00", "2026-11-01 01:00"), ("2027-01-01 03:00", "2026-12-31 22:00")] {
         assert_eq!(new_york(at(utc).assume_utc().unix_timestamp()), at(ny), "{utc}");
     }
+    // The Orders page says so when the computer's own time is another: Vancouver always, Winnipeg in summer
+    // too, Toronto never.
+    let off = |h| time::UtcOffset::from_hms(h, 0, 0).unwrap();
+    for (utc, h, other) in [("2026-12-22 14:30", -8, true), ("2026-12-22 14:30", -5, false), ("2026-07-01 13:30", -7, true), ("2026-07-01 13:30", -5, true), ("2026-07-01 13:30", -4, false)] {
+        assert_eq!(northbook::ui::orders::away(off(h), at(utc).assume_utc().unix_timestamp()), other, "{utc} at {h}");
+    }
     use ibapi::contracts::TradingSession::{Closed, Open};
     let hours = [Closed(at("2026-12-25 00:00").date()), Open { start: at("2026-12-24 09:30"), end: at("2026-12-24 13:00") }, Open { start: at("2026-12-28 09:30"), end: at("2026-12-28 16:00") }];
     let d = |s: &str| Some(at(s).date());

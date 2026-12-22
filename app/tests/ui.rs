@@ -268,6 +268,10 @@ fn stop_quoting_stops_new_fills() {
         click(&mut h, "Close its position");
         assert_eq!(w!(h).eng.mine.q, 0.0);
     }
+    // Another day doesn't start it again.
+    click(&mut h, "New day");
+    run(&mut h, 60.0);
+    assert!(!w!(h).eng.maker.on && w!(h).eng.mine.fills.is_empty());
     click(&mut h, "Start the maker");
     assert!(w!(h).eng.maker.on);
 }

@@ -100,7 +100,7 @@ fn transport(ui: &mut Ui, w: &mut World, d: &mut Desk) {
         if w.over || !w.src.live() {
             ui.add_space(6.0);
         }
-        ui.label(RichText::new(clock(w.clock0 + w.eng.now as f64)).font(strong(17.0)));
+        ui.label(RichText::new(clock(w.clock0 + w.eng.now as f64)).font(strong(17.0))).on_hover_text(if matches!(w.src, Source::Sim) { "The simulated market's time" } else { "New York time" });
         if w.eng.ready() {
             let s = w.eng.state;
             let i = likeliest(&s);

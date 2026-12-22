@@ -3,6 +3,7 @@
 use super::Tab;
 use super::costs::{field, limit};
 use super::theme::*;
+use crate::broker::new_york;
 use crate::daily::{self, Daily};
 use crate::engine::{Act, Engine};
 use crate::feed::{Link, World};
@@ -389,8 +390,13 @@ fn waiting(ui: &mut Ui, o: &mut Orders) {
 }
 
 fn record(ui: &mut Ui, o: &mut Orders) {
-    ui.label(head("What happened", 17.0));
     let rows: Vec<Order> = o.list.iter().rev().filter(|o| o.state != State::Waiting).cloned().collect();
+    ui.horizontal(|ui| {
+        ui.label(head("What happened", 17.0));
+        if !rows.is_empty() && away(here(), now()) {
+            ui.label(small("Times are this computer's, not New York's."));
+        }
+    });
     if rows.is_empty() {
         ui.label(dim("Nothing yet. Signals and orders appear here."));
         return;
@@ -445,10 +451,24 @@ fn record(ui: &mut Ui, o: &mut Orders) {
     });
 }
 
+/// How far this computer's clock is from UTC.
+fn here() -> time::UtcOffset {
+    time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC)
+}
+
+/// Whether a clock so far from UTC shows another time than New York's, where the market is.
+pub fn away(off: time::UtcOffset, at: i64) -> bool {
+    let (t, ny) = (at_offset(at, off), new_york(at));
+    (t.hour(), t.minute()) != (ny.hour(), ny.minute())
+}
+
+fn at_offset(at: i64, off: time::UtcOffset) -> time::OffsetDateTime {
+    time::OffsetDateTime::from_unix_timestamp(at).unwrap_or(time::OffsetDateTime::UNIX_EPOCH).to_offset(off)
+}
+
 /// A Unix time on this computer's clock.
 fn local(at: i64) -> time::OffsetDateTime {
-    let off = time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC);
-    time::OffsetDateTime::from_unix_timestamp(at).unwrap_or(time::OffsetDateTime::UNIX_EPOCH).to_offset(off)
+    at_offset(at, here())
 }
 
 pub fn clock_of(at: i64) -> String {
