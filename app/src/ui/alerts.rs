@@ -31,8 +31,8 @@ pub fn show(ui: &mut Ui, w: &mut World, s: &mut Alerts) {
             let n = w.eng.rules.iter().filter(|r| r.on).count();
             ui.label(head(match n { 0 => "No alerts are on.".to_string(), 1 => "One alert is watching the market.".into(), n => format!("{n} alerts are watching the market.") }, 22.0));
             ui.label(dim("Each one fires once when its limit is crossed. It can fire again after the value has been back inside for a minute."));
-            if w.eng.rules.iter().any(|r| r.on && r.act.trades()) {
-                ui.label(dim(format!("Alerts that trade follow the Orders page, now set to: {}.", w.orders.route.name().to_lowercase())));
+            if w.eng.rules.iter().any(|r| r.act.trades()) {
+                ui.label(dim(format!("Alerts that trade follow the Orders page, now set to: {}. Changing one switches it off, so tick it again when it's ready.", w.orders.route.name().to_lowercase())));
             }
             ui.add_space(8.0);
             rules(ui, w);
@@ -44,10 +44,10 @@ pub fn show(ui: &mut Ui, w: &mut World, s: &mut Alerts) {
 }
 
 fn rules(ui: &mut Ui, w: &mut World) {
-    let mut list = w.eng.rules.clone();
-    let mut drop = None;
+    let (mut change, mut drop) = (None, None);
     let ready = w.eng.ready();
-    for (i, r) in list.iter_mut().enumerate() {
+    for (i, was) in w.eng.rules.clone().into_iter().enumerate() {
+        let r = &mut was.clone();
         ui.push_id(i, |ui| {
             let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::hover());
             ui.painter().rect_filled(row, 6.0, PANEL);
@@ -89,22 +89,31 @@ fn rules(ui: &mut Ui, w: &mut World) {
                         drop = Some(i);
                     }
                     if ready {
-                        let hit = if r.above { now > r.level } else { now < r.level };
-                        ui.label(RichText::new(format!("Now {}{}", value(r.metric, now), if hit && r.on { ", past the limit" } else { "" })).color(if hit && r.on { INK } else { DIM }));
+                        let hit = r.on && if r.above { now > r.level } else { now < r.level };
+                        let more = match (hit, r.act.trades()) {
+                            (true, true) if w.eng.spent(i) => ", past the limit. It waits for the next time",
+                            (true, _) => ", past the limit",
+                            (false, true) if !r.on => ". Off until you tick it",
+                            _ => "",
+                        };
+                        ui.add(Label::new(RichText::new(format!("Now {}{more}", value(r.metric, now))).color(if hit { INK } else { DIM })).truncate());
                     }
                 });
             });
         });
+        if *r != was {
+            change = Some((i, *r));
+        }
+    }
+    if let Some((i, r)) = change {
+        w.eng.change_rule(i, r);
     }
     if let Some(i) = drop {
-        list.remove(i);
+        w.eng.remove_rule(i);
     }
     ui.add_space(2.0);
-    if ui.add_enabled(list.len() < 8, Button::new("Add an alert")).clicked() {
-        list.push(Rule { on: true, metric: Metric::Position, above: true, level: 600.0, act: Act::Tell, lots: 1.0 });
-    }
-    if list != w.eng.rules {
-        w.eng.set_rules(list);
+    if ui.add_enabled(w.eng.rules.len() < 8, Button::new("Add an alert")).clicked() {
+        w.eng.add_rule(Rule { on: true, metric: Metric::Position, above: true, level: 600.0, act: Act::Tell, lots: 1.0 });
     }
 }
 

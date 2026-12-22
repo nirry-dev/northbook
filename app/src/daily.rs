@@ -68,8 +68,9 @@ pub struct Line {
 }
 
 impl Line {
+    /// Whole shares only: a fraction can be held, but not traded here.
     pub fn trade(&self) -> f64 {
-        self.want - self.have
+        (self.want - self.have).trunc()
     }
 }
 
@@ -98,8 +99,11 @@ impl Daily {
         self.lines(idea, capital, orders).into_iter().filter(|l| l.trade() != 0.0 && (l.want == 0.0 || l.trade().abs() * l.close >= BAND * capital)).collect()
     }
 
-    /// Put the idea's orders in the waiting list, sales first. Returns how many.
-    pub fn prepare(&self, idea: &Idea, capital: f64, orders: &mut Orders) -> usize {
+    /// Put the idea's orders in the waiting list, sales first. Returns how many, or none before the account's positions are known.
+    pub fn prepare(&self, idea: &Idea, capital: f64, orders: &mut Orders) -> Option<usize> {
+        if !orders.positions_in {
+            return None;
+        }
         for k in orders.list.iter().filter(|o| o.state == State::Waiting && o.basket.is_some()).map(|o| o.key.clone()).collect::<Vec<_>>() {
             orders.set(&k, State::Skipped, "Replaced by newer orders");
         }
@@ -108,12 +112,14 @@ impl Daily {
         for l in &t {
             let s = Signal { symbol: l.symbol.clone(), shares: l.trade(), why: format!("{}: {}", idea.family, idea.claim), price: Price::Close, bid: l.close, ask: l.close, edge: None };
             let k = orders.add(&s, limit(l), State::Waiting, Some((idea.id.clone(), self.trade_on.clone())));
-            if let Some(why) = orders.find(&k).cloned().and_then(|o| orders.refuse(&o)) {
-                // Say so now, but let the user fix the limit or the connection and try again.
-                orders.find(&k).unwrap().note = why;
-            }
+            let mut o = orders.find(&k).unwrap().clone();
+            o.from = Some(l.have);
+            // Say what stands in its way now, but let the user fix the limit or the connection and try again.
+            o.note = orders.refuse(&o).unwrap_or_default();
+            orders.save(&o);
+            *orders.find(&k).unwrap() = o;
         }
-        t.len()
+        Some(t.len())
     }
 
     /// The same orders as a file TWS can import: File, Import, Basket.

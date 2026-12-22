@@ -131,17 +131,37 @@ impl World {
 
     /// Start a new simulated day with the user's settings kept.
     pub fn new_day(&mut self, seed: u32) {
+        self.start(seed, Source::Sim);
+    }
+
+    fn start(&mut self, seed: u32, src: Source) {
         self.disconnect();
-        let (maker, rules, speed) = (self.eng.maker, self.eng.rules.clone(), self.speed);
-        let orders = std::mem::replace(&mut self.orders, Orders::new(Route::Tell, Limits::default(), None));
-        *self = World { orders, ..World::new(seed, Maker { on: true, ..maker }, rules) };
-        self.speed = speed;
+        let (maker, speed) = (self.eng.maker, self.speed);
+        self.follow(src, 10000.0);
+        let (orders, src) = (std::mem::replace(&mut self.orders, Orders::new(Route::Tell, Limits::default(), None)), self.src.clone());
+        let (rules, log) = (self.eng.rules.clone(), std::mem::take(&mut self.eng.log));
+        *self = World { orders, src, ..World::new(seed, Maker { on: true, ..maker }, rules) };
+        (self.speed, self.eng.log) = (speed, log);
+    }
+
+    /// A new engine for prices from `src`. Alerts that trade were set for one stock, so they are switched off when that changes.
+    fn follow(&mut self, src: Source, price: f64) {
+        let same = src.symbol() == self.src.symbol();
+        let mut rules = self.eng.rules.clone();
+        let off = rules.iter_mut().filter(|r| !same && r.on && r.act.trades()).map(|r| r.on = false).count();
+        let mut e = Engine::new(self.eng.maker, rules, price);
+        if same && src.live() {
+            e.resume(&self.eng);
+        }
+        if off > 0 {
+            e.say("Alert", format!("Alerts that trade are switched off, because the prices are now for {}. Tick them again to use them", src.symbol()));
+        }
+        (self.eng, self.src) = (e, src);
     }
 
     /// Play a recorded day from its opening bell.
     pub fn replay(&mut self, tape: Tape) {
-        self.new_day(self.seed);
-        self.src = Source::Tape { symbol: tape.head.symbol.clone(), day: tape.head.day.clone() };
+        self.start(self.seed, Source::Tape { symbol: tape.head.symbol.clone(), day: tape.head.day.clone() });
         self.clock0 = tape.head.start;
         self.tape = Some(tape);
     }
@@ -168,6 +188,9 @@ impl World {
         for (f, since) in go as Vec<(Fired, usize)> {
             self.signal(Fired { why: format!("{}. Waited {} s", f.why, now - since), ..f });
         }
+        if let Some(b) = self.eng.book {
+            self.orders.carry_on(self.src.symbol(), b.pb / 100.0, b.pa / 100.0);
+        }
     }
 
     /// How many signals are waiting for a better moment, and the seconds left for the first.
@@ -181,6 +204,9 @@ impl World {
         let (bid, ask, price, symbol) = (b.pb / 100.0, b.pa / 100.0, self.src.price(), self.src.symbol().to_string());
         let practice = self.orders.route == Route::Practice;
         let edge = self.eng.quotes.alpha / 100.0;
+        if f.act == Act::Close {
+            self.later.clear();
+        }
         if f.act == Act::Close && !practice {
             self.orders.close(&symbol, &f.why, price, bid, ask);
             return;
@@ -208,7 +234,7 @@ impl World {
         }
     }
 
-    /// Practice: buy calls (or puts, for negative `lots`) at the model's price and half an assumed spread.
+    /// Practice: buy calls (or puts, for negative `lots`) at the model's price and half the spread.
     fn buy_option(&mut self, key: &str, lots: f64) {
         let (e, with) = (&mut self.eng, self.orders.with);
         let (spot, vol, t) = (e.mid() / 100.0, e.option_vol(), e.now as f64);
@@ -218,7 +244,7 @@ impl World {
         let strike = options::pick((-40..=40).map(|k| (base + k as f64) * step), spot, with.away, call).unwrap_or(base * step);
         let lot = Lot { call, strike, days: with.days as f64, t, n: lots.abs().max(1.0).round() };
         let g = lot.worth(t, e.mid(), vol);
-        let paid = g.price + (0.01 * g.price).max(0.01);
+        let paid = g.price + 0.5 * options::spread(self.src.symbol(), g.price, lot.inside(e.mid()));
         let fee = options::fee(lot.n, paid);
         e.you.cash -= 100.0 * lot.n * paid;
         e.you.fees += fee;
@@ -234,14 +260,14 @@ impl World {
         }
     }
 
-    /// Practice: sell every option held, at the model's price less half an assumed spread.
+    /// Practice: sell every option held, at the model's price less half the spread.
     pub fn sell_options(&mut self) {
         let e = &mut self.eng;
         let (vol, t, mid) = (e.option_vol(), e.now as f64, e.mid());
         let (mut n, mut got) = (0.0, 0.0);
         for o in std::mem::take(&mut e.you.opts) {
             let v = o.worth(t, mid, vol).price;
-            let px = (v - (0.01 * v).max(0.01)).max(0.0);
+            let px = (v - 0.5 * options::spread(self.src.symbol(), v, o.inside(mid))).max(0.0);
             e.you.cash += 100.0 * o.n * px;
             e.you.fees += options::fee(o.n, px);
             (n, got) = (n + o.n, got + 100.0 * o.n * px);
@@ -302,7 +328,8 @@ impl World {
             Tick::Quote(b) => {
                 if self.eng.book.is_none() {
                     // The size of the fee on sales depends on the price.
-                    self.eng = Engine::new(self.eng.maker, self.eng.rules.clone(), b.mid());
+                    let e = Engine::new(self.eng.maker, self.eng.rules.clone(), b.mid());
+                    self.eng.log = std::mem::replace(&mut self.eng, e).log;
                 }
                 self.eng.quote(t, b);
             }
@@ -532,15 +559,14 @@ fn stream(world: &Mutex<World>, port: u16, symbol: &str, stop: &AtomicBool, say:
                     }
                     let b = Book { pb: 100.0 * q.price_bid, qb: lot(q.size_bid), pa: 100.0 * q.price_ask, qa: lot(q.size_ask) };
                     if !begun {
-                        let (maker, rules) = (w.eng.maker, w.eng.rules.clone());
-                        w.eng = Engine::new(maker, rules, b.mid());
+                        w.follow(Source::Ib { symbol: symbol.into(), stand_in }, b.mid());
                         debug_assert!(w.eng.fees_on_sale() == fee_sell(b.mid()));
-                        w.src = Source::Ib { symbol: symbol.into(), stand_in };
                         w.tape = None;
                         w.link = Link::Live;
                         w.clock0 = time_of_day() - clock();
                         w.last_order = None;
                         w.own = None;
+                        w.later.clear();
                         w.over = false;
                         w.eng.say("IBKR", format!("Receiving {symbol} quotes{}", if stand_in { " from the stand-in gateway" } else { "" }));
                         begun = true;

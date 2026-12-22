@@ -23,6 +23,7 @@ data/tapes_nasdaq/
 data/nasdaq/
 data/tapes_nyse/
 data/nyse/
+data/options/
 data/replay/
 data/raw/
 data/open/

@@ -32,6 +32,21 @@ fn signal(shares: f64) -> Signal {
     Signal { symbol: "SPY".into(), shares, why: "test".into(), price: Price::Ibkr, bid: 20.00, ask: 20.01, edge: None }
 }
 
+fn own(symbol: &str, n: f64, cost: f64) -> Held {
+    Held { symbol: symbol.into(), opt: None, n, cost, id: 0 }
+}
+
+/// What the broker thread and IBKR do with an order that was just sent: number it, then say it is working.
+fn working(o: &mut Orders, k: &str) {
+    let n = o.list.len() as i32;
+    o.find(k).unwrap().id = Some(n);
+    o.set(k, State::Working, "");
+}
+
+fn sent(rx: &Receiver<Cmd>) -> Vec<Cmd> {
+    rx.try_iter().collect()
+}
+
 fn state(o: &mut Orders, k: &str) -> (State, String) {
     let q = o.find(k).unwrap();
     (q.state, q.note.clone())
@@ -71,7 +86,6 @@ fn every_check_stops_an_order_and_says_why() {
         assert!(note.contains(why), "{note} / {why}");
         assert!(rx.try_recv().is_err());
     };
-    let own = |n: f64| Held { symbol: "SPY".into(), opt: None, n, cost: 20.0 };
     no(&|o| o.paper = Paper::Off, signal(100.0), "isn't connected");
     no(&|o| o.paper = Paper::Live { account: "U123".into(), stand_in: false }, signal(100.0), "Live accounts are refused");
     no(&|_| (), Signal { price: Price::Simulated, ..signal(100.0) }, "came from the simulator");
@@ -81,14 +95,14 @@ fn every_check_stops_an_order_and_says_why() {
     no(&|o| o.pnl = None, signal(100.0), "loss limit can't be checked");
     no(&|o| o.pnl = Some(-251.0), signal(100.0), "down $251 today");
     no(&|_| (), signal(300.0), "over your $5,000 limit for one order");
-    no(&|o| { o.held.insert("SPY".into(), own(400.0)); }, signal(200.0), "over your $10,000 limit");
+    no(&|o| { o.held.insert("SPY".into(), own("SPY", 400.0, 20.0)); }, signal(200.0), "over your $10,000 limit");
     no(&|o| o.limits.per_day = 0, signal(100.0), "daily limit");
     no(&|o| o.limits.profile = 2, signal(-10.0), "TFSA account cannot sell short");
     no(&|o| o.limits.order = 25_000.0, signal(2000.0), "over the $25,000 cap");
     no(&|_| (), signal(0.5), "whole number");
     // Getting out is allowed past the loss, size and count limits.
     let (mut o, rx) = paper(Route::Send, None);
-    o.held.insert("SPY".into(), own(500.0));
+    o.held.insert("SPY".into(), own("SPY", 500.0, 20.0));
     (o.pnl, o.limits.per_day) = (Some(-9_000.0), 0);
     o.close("SPY", "test", Price::Ibkr, 20.0, 20.01);
     assert!(matches!(rx.try_recv(), Ok(Cmd::Place { .. })));
@@ -119,10 +133,16 @@ fn an_order_is_on_disk_before_it_leaves() {
     assert!(last.contains(&k) && last.contains("\"Sending\""));
     o.route = Route::Ask;
     let w = o.act(&signal(10.0));
-    // Reopened: what was open is unknown, what waited has expired, and sending without asking is off.
+    // Reopened: what was open is unknown, what waited has expired, and sending without asking is off. An order that had
+    // no number yet never left. One held in TWS is still there, as far as anyone can tell.
+    o.route = Route::Send;
+    let (a, h) = (o.act(&signal(20.0)), o.act(&signal(30.0)));
+    working(&mut o, &a);
+    o.set(&h, State::Held, "");
     let mut o = Orders::new(Route::Send, Limits::default(), Some(f.clone()));
-    assert_eq!((o.route, state(&mut o, &k).0, state(&mut o, &w).0), (Route::Ask, State::Unknown, State::Expired));
-    assert_eq!(o.sent_today(), 1, "the daily count survives a restart");
+    assert_eq!((o.route, state(&mut o, &a).0, state(&mut o, &w).0), (Route::Ask, State::Unknown, State::Expired));
+    assert_eq!((state(&mut o, &k).0, state(&mut o, &h).0), (State::Cancelled, State::Held));
+    assert_eq!(o.sent_today(), 2, "the daily count survives a restart");
     let _ = std::fs::remove_file(&f);
     // A folder where the file should be: nothing can be written, so nothing is sent.
     let (mut o, rx) = paper(Route::Send, Some(std::env::temp_dir()));
@@ -159,18 +179,296 @@ fn time_and_the_stop_button() {
     assert_eq!(state(&mut o, &k).0, State::Expired);
     o.route = Route::Send;
     let (a, b) = (o.act(&signal(100.0)), o.act(&signal(50.0)));
-    o.set(&a, State::Working, "");
-    let _ = rx.try_iter().count();
+    working(&mut o, &a);
+    sent(&rx);
+    // One that IBKR never looked up is given up after 20 seconds, and does not count as sent.
+    o.age(now() + 19);
+    assert_eq!((state(&mut o, &b).0, o.sent_today()), (State::Sending, 2));
+    o.age(now() + 21);
+    assert_eq!((state(&mut o, &b).0, o.sent_today()), (State::Cancelled, 1));
+    // One that chases a quote is cancelled after a minute, once.
     o.age(now() + 62);
-    assert_eq!(rx.try_iter().collect::<Vec<_>>(), [Cmd::Cancel(a.clone())], "only a working order is chased");
-    o.set(&a, State::Cancelled, "");
+    o.age(now() + 63);
+    assert_eq!(sent(&rx), [Cmd::Cancel(a.clone())]);
+    // One in TWS is the user's until the day ends.
+    let h = o.act(&signal(10.0));
+    o.set(&h, State::Held, "");
+    o.age(now() + 600);
+    assert_eq!(state(&mut o, &h).0, State::Held);
+    o.age(now() + 90_000);
+    assert_eq!(state(&mut o, &h).0, State::Expired);
+}
+
+#[test]
+fn stop_reaches_orders_on_their_way() {
+    let (mut o, rx) = paper(Route::Send, None);
+    o.with.options = true;
+    let (p, _) = (o.act(&signal(100.0)), o.with.options = false);
+    let (a, b) = (o.act(&signal(100.0)), o.act(&signal(50.0)));
+    working(&mut o, &a);
+    sent(&rx);
     o.stop("test");
-    assert_eq!((o.route, rx.try_iter().collect::<Vec<_>>()), (Route::Tell, vec![Cmd::Cancel(b)]));
-    assert_eq!(o.alarm.as_deref(), Some("test"));
+    // The first was being priced, the third had no number yet, so neither can leave any more.
+    assert_eq!((o.route, sent(&rx)), (Route::Tell, vec![Cmd::Cancel(a.clone())]));
+    assert_eq!([&p, &a, &b].map(|k| state(&mut o, k).0), [State::Skipped, State::Working, State::Cancelled]);
+    assert_eq!((o.sent_today(), o.alarm.as_deref()), (1, Some("test")));
+    // The line to IBKR is down: say so, and remember to cancel once it is back.
+    let (mut o, rx) = paper(Route::Send, None);
+    let (a, h) = (o.act(&signal(100.0)), o.act(&signal(50.0)));
+    working(&mut o, &a);
+    o.set(&h, State::Held, "");
+    drop(rx);
+    o.lost();
+    assert_eq!([&a, &h].map(|k| state(&mut o, k).0), [State::Unknown, State::Held]);
+    o.stop("test");
+    assert_eq!(o.alarm.as_deref(), Some("IBKR can't be reached, so 2 orders may still be open there. Cancel them in TWS. test"));
+    assert!(o.list.iter().all(|q| q.unwanted && q.note.contains("can't be reached")));
+    o.stop("test");
+    assert_eq!(o.alarm.as_deref().unwrap().matches("test").count(), 1, "a second press repeats nothing");
+}
+
+#[test]
+fn closing_cancels_first_and_sells_what_is_really_held() {
+    for (route, got) in [(Route::Send, 0.0), (Route::Send, 40.0), (Route::Hold, 0.0), (Route::Hold, 40.0)] {
+        let (mut o, rx) = paper(route, None);
+        let b = o.act(&signal(100.0));
+        working(&mut o, &b);
+        if route == Route::Hold {
+            o.set(&b, State::Held, "");
+        }
+        sent(&rx);
+        // A loss past the limit and no orders left today: neither holds a way out back.
+        (o.pnl, o.limits.per_day) = (Some(-9000.0), 0);
+        o.close("SPY", "test", Price::Ibkr, 20.10, 20.11);
+        assert_eq!(sent(&rx), [Cmd::Cancel(b.clone())], "nothing is sold while the buy may still fill");
+        assert_eq!(o.closing(), ["SPY"]);
+        let k = o.act(&signal(10.0));
+        assert_eq!(state(&mut o, &k), (State::Refused, "SPY is being closed".into()));
+        // Part of it fills before the cancel gets there.
+        if got > 0.0 {
+            o.fill(&b, "e1", got, 20.0);
+        }
+        o.set(&b, State::Cancelled, "");
+        o.carry_on("SPY", 20.10, 20.11);
+        if got > 0.0 {
+            assert_eq!(sent(&rx), [], "IBKR's list may not have that fill yet");
+            o.moved.clear();
+            o.carry_on("SPY", 20.20, 20.21);
+            let q = o.list.last().unwrap().clone();
+            assert_eq!((q.buy, q.qty, q.limit, q.closing), (false, got, 20.18, true));
+            assert_eq!(sent(&rx), [Cmd::Place { key: q.key.clone(), hold: route == Route::Hold }]);
+            o.set(&q.key, if route == Route::Hold { State::Held } else { State::Working }, "");
+            o.carry_on("SPY", 20.20, 20.21);
+            assert_eq!(o.closing().is_empty(), route == Route::Hold, "in TWS the user goes on with it");
+            o.fill(&q.key, "e2", got, 20.2);
+            o.moved.clear();
+            o.held.remove("SPY");
+            o.carry_on("SPY", 20.20, 20.21);
+        } else {
+            assert_eq!(o.list.last().unwrap().note, "There is no position to close");
+        }
+        assert!(o.closing().is_empty() && o.alarm.is_none() && sent(&rx).is_empty(), "{:?}", o.alarm);
+    }
+}
+
+#[test]
+fn a_position_is_sold_once() {
+    // Two alerts ask to close it. The newer order takes the older one's place.
+    let (mut o, rx) = paper(Route::Ask, None);
+    o.held.insert("SPY".into(), own("SPY", 100.0, 20.0));
+    o.close("SPY", "one", Price::Ibkr, 20.0, 20.01);
+    o.close("SPY", "two", Price::Ibkr, 20.0, 20.01);
+    let keys: Vec<_> = o.list.iter().map(|q| q.key.clone()).collect();
+    assert_eq!(keys.iter().map(|k| o.release(k, false)).collect::<Vec<_>>(), [false, true]);
+    assert_eq!(sent(&rx).len(), 1);
+    // A third while the sale is open changes nothing.
+    o.close("SPY", "three", Price::Ibkr, 20.0, 20.01);
+    assert_eq!((o.list.last().unwrap().note.as_str(), sent(&rx).len()), ("It is already being closed", 0));
+    // Sold by hand in TWS before the yes: there is nothing to sell any more, and only as much as is left can go.
+    for (left, why) in [(0.0, "There is nothing left to close"), (30.0, "Only 30 are left to close")] {
+        let (mut o, rx) = paper(Route::Ask, None);
+        o.held.insert("SPY".into(), own("SPY", 100.0, 20.0));
+        o.close("SPY", "test", Price::Ibkr, 20.0, 20.01);
+        o.held.insert("SPY".into(), own("SPY", left, 20.0));
+        let k = o.list[0].key.clone();
+        assert!(!o.release(&k, false) && sent(&rx).is_empty());
+        assert_eq!(state(&mut o, &k), (State::Refused, why.into()));
+        // It says so if anything is still held.
+        o.carry_on("SPY", 20.0, 20.01);
+        assert_eq!(o.alarm.as_deref(), (left > 0.0).then_some("SPY is still held. Only 30 are left to close"));
+    }
+    // IBKR's report of a position can come before the fill behind it. Until the list is sent again, the smaller number counts.
+    let (mut o, _rx) = paper(Route::Send, None);
+    let k = o.act(&signal(100.0));
+    working(&mut o, &k);
+    o.fill(&k, "e1", 40.0, 20.0);
+    o.held.insert("SPY".into(), own("SPY", 100.0, 20.0));
+    o.fill(&k, "e2", 60.0, 20.0);
+    assert_eq!((o.held["SPY"].n, o.moved["SPY"]), (160.0, 100.0));
+    let q = |n: f64| northbook::orders::Order { closing: true, buy: false, qty: n, ..o.list[0].clone() };
+    assert_eq!((o.refuse(&q(60.0)), o.refuse(&q(100.0))), (None, Some("Only 60 are left to close".into())));
+}
+
+#[test]
+fn a_sale_that_does_not_fill_follows_the_price() {
+    let (mut o, rx) = paper(Route::Send, None);
+    o.held.insert("SPY".into(), own("SPY", 100.0, 20.0));
+    o.close("SPY", "test", Price::Ibkr, 20.0, 20.01);
+    for (round, bid) in [19.5, 19.0, 18.5].into_iter().enumerate() {
+        let k = o.list.last().unwrap().key.clone();
+        assert_eq!(sent(&rx), [Cmd::Place { key: k.clone(), hold: false }]);
+        working(&mut o, &k);
+        o.age(now() + 62);
+        assert_eq!(sent(&rx), [Cmd::Cancel(k.clone())]);
+        o.carry_on("SPY", bid, bid + 0.01);
+        assert!(sent(&rx).is_empty(), "one at a time");
+        o.set(&k, State::Cancelled, "");
+        o.carry_on("SPY", bid, bid + 0.01);
+        assert_eq!(o.list.len(), (round + 2).min(3));
+        if round < 2 {
+            assert_eq!(o.list.last().unwrap().limit, bid - 0.01);
+        }
+    }
+    assert_eq!(o.alarm.as_deref(), Some("SPY is still held. It did not sell in 3 tries"));
+    assert!(sent(&rx).is_empty() && o.closing().is_empty());
+    // Cancelled by hand in TWS: that is the user's word, so it is not sent again.
+    let (mut o, rx) = paper(Route::Send, None);
+    o.held.insert("SPY".into(), own("SPY", 100.0, 20.0));
+    o.close("SPY", "test", Price::Ibkr, 20.0, 20.01);
+    let k = o.list[0].key.clone();
+    working(&mut o, &k);
+    o.set(&k, State::Cancelled, "");
+    o.carry_on("SPY", 20.0, 20.01);
+    assert_eq!((o.list.len(), o.alarm.as_deref()), (1, Some("SPY is still held. Its sale was cancelled in TWS or by IBKR")));
+    assert_eq!(sent(&rx).len(), 1);
+    // IBKR never confirms the cancel of an open buy: say so rather than sell blind.
+    let b = o.act(&signal(10.0));
+    working(&mut o, &b);
+    o.alarm = None;
+    o.close("SPY", "test", Price::Ibkr, 20.0, 20.01);
+    o.age(now() + 21);
+    assert!(o.closing().is_empty() && o.alarm.as_deref().unwrap().starts_with("SPY may still be held. IBKR did not confirm"));
+}
+
+#[test]
+fn large_and_odd_positions_can_be_closed() {
+    let (mut o, rx) = paper(Route::Send, None);
+    o.held.insert("SPY".into(), own("SPY", 100.5, 590.0));
+    o.close("SPY", "test", Price::Ibkr, 600.0, 600.01);
+    let q = o.list[0].clone();
+    assert_eq!((q.state, q.qty, sent(&rx).len()), (State::Sending, 100.0, 1), "$60,000 is over the cap, which is for getting in");
+    working(&mut o, &q.key);
+    o.fill(&q.key, "e", 100.0, 600.0);
+    o.moved.clear();
+    o.carry_on("SPY", 600.0, 600.01);
+    assert!(o.alarm.as_deref().unwrap().starts_with("0.5000 of a share of SPY is still held"), "{:?}", o.alarm);
+    // More than is held is not a way out.
+    o.held.insert("SPY".into(), own("SPY", 100.0, 590.0));
+    let k = o.act(&Signal { bid: 600.0, ask: 600.01, ..signal(-101.0) });
+    assert!(state(&mut o, &k).1.contains("over the $25,000 cap"));
+    // The way out of a short position is to buy, and an open purchase counts towards it.
+    let (mut o, rx) = paper(Route::Send, None);
+    o.held.insert("SPY".into(), own("SPY", -2000.0, 20.0));
+    o.close("SPY", "test", Price::Ibkr, 20.0, 20.01);
+    let q = o.list[0].clone();
+    assert_eq!((q.buy, q.qty, q.state, sent(&rx).len()), (true, 2000.0, State::Sending, 1));
+}
+
+#[test]
+fn a_close_needs_the_account_and_a_loss_stop_lets_it_finish() {
+    let (mut o, _rx) = paper(Route::Send, None);
+    o.held.insert("SPY".into(), own("SPY", 100.0, 20.0));
+    o.lost();
+    o.close("SPY", "test", Price::Ibkr, 20.0, 20.01);
+    assert_eq!(o.list[0].state, State::Refused);
+    assert_eq!(o.alarm.as_deref(), Some("SPY was not closed, because the paper account isn't connected"));
+    // The daily loss limit cancels the buy but leaves the sale alone.
+    let (mut o, rx) = paper(Route::Send, None);
+    o.held.insert("SPY".into(), own("SPY", 100.0, 20.0));
+    let b = o.act(&Signal { symbol: "XLE".into(), ..signal(10.0) });
+    working(&mut o, &b);
+    o.close("SPY", "test", Price::Ibkr, 20.0, 20.01);
+    let s = o.list[1].key.clone();
+    working(&mut o, &s);
+    sent(&rx);
+    o.halt("down too much", true);
+    assert_eq!((o.route, sent(&rx)), (Route::Tell, vec![Cmd::Cancel(b)]));
+    // It is pulled after its minute, and sold again at the new price although the route is off.
+    o.age(now() + 62);
+    o.set(&s, State::Cancelled, "");
+    o.carry_on("SPY", 19.0, 19.01);
+    assert_eq!((o.list.last().unwrap().limit, sent(&rx).len()), (18.99, 2));
+    // The connection goes in the middle of it.
+    o.lost();
+    assert!(o.alarm.as_deref().unwrap().starts_with("SPY may still be held. The paper connection closed"));
 }
 
 fn rule(act: Act, lots: f64) -> Vec<Rule> {
     vec![Rule { on: true, metric: Metric::Price, above: true, level: 1.0, act, lots }]
+}
+
+#[test]
+fn changing_an_alert_never_sets_off_a_trade() {
+    let mut w = World::new(3, Maker::default(), vec![]);
+    w.orders.route = Route::Practice;
+    w.warm_up();
+    let watch = Rule { on: false, metric: Metric::Position, above: true, level: 5000.0, act: Act::Tell, lots: 1.0 };
+    w.eng.set_rules([rule(Act::Buy, 1.0), vec![watch]].concat());
+    w.run_for(5.0);
+    assert_eq!(w.orders.list.len(), 1);
+    // Ticking, dragging, adding and removing others leaves the one that has fired alone.
+    w.eng.change_rule(1, Rule { on: true, ..watch });
+    for k in 0..5 {
+        w.eng.change_rule(1, Rule { on: true, level: 5000.0 + k as f64, ..watch });
+        w.run_for(1.0);
+    }
+    w.eng.add_rule(watch);
+    w.run_for(1.0);
+    w.eng.remove_rule(1);
+    w.run_for(1.0);
+    assert_eq!((w.orders.list.len(), w.eng.rules.len()), (1, 2));
+    // A new level, typed one digit at a time, switches it off.
+    for level in [2.0, 20.0, 200.0, 2.0] {
+        let r = Rule { on: true, level, ..w.eng.rules[0] };
+        w.eng.change_rule(0, r);
+        assert!(!w.eng.rules[0].on);
+        w.run_for(2.0);
+    }
+    // Ticked again while its limit is already passed, it waits for the next time.
+    let r = Rule { on: true, ..w.eng.rules[0] };
+    w.eng.change_rule(0, r);
+    assert!(w.eng.rules[0].on && w.eng.spent(0));
+    w.run_for(120.0);
+    assert_eq!(w.orders.list.len(), 1);
+    // Ticked inside its limit, it fires as soon as that is crossed.
+    let px = w.eng.mid() / 100.0;
+    w.eng.change_rule(0, Rule { on: false, level: px + 0.05, ..r });
+    w.eng.change_rule(0, Rule { on: true, level: px + 0.05, ..r });
+    w.run_for(1.0);
+    assert!(!w.eng.spent(0));
+    while w.eng.mid() / 100.0 <= px + 0.05 && !w.over {
+        assert_eq!(w.orders.list.len(), 1);
+        w.run_for(1.0);
+    }
+    w.run_for(3.0);
+    assert_eq!((w.orders.list.len(), w.over), (2, false));
+    // One that only tells can be set up while it is on.
+    w.eng.change_rule(1, Rule { on: true, metric: Metric::Price, above: true, level: 1.0, act: Act::Tell, lots: 1.0 });
+    let n = w.eng.log.iter().filter(|n| n.alert.is_some()).count();
+    w.run_for(3.0);
+    assert_eq!(w.eng.log.iter().filter(|n| n.alert.is_some()).count(), n + 1);
+}
+
+#[test]
+fn another_stock_switches_trading_alerts_off() {
+    let f = tape("other.nbt", 60);
+    let mut w = World::new(1, Maker::default(), [rule(Act::Buy, 1.0), rule(Act::Tell, 1.0)].concat());
+    w.new_day(2);
+    assert!(w.eng.rules.iter().all(|r| r.on), "a new simulated day is the same stock");
+    w.replay(Tape::open(&f).unwrap());
+    assert_eq!(w.eng.rules.iter().map(|r| r.on).collect::<Vec<_>>(), [false, true]);
+    assert!(w.eng.log.iter().any(|n| n.text.contains("now for SPY")), "{:?}", w.eng.log.iter().map(|n| &n.text).collect::<Vec<_>>());
+    let _ = std::fs::remove_file(&f);
 }
 
 #[test]
@@ -305,14 +603,23 @@ fn a_daily_idea_becomes_orders() {
     let d = Daily::load(Some(f.clone())).unwrap();
     let _ = std::fs::remove_file(&f);
     let (mut o, _rx) = paper(Route::Ask, None);
-    o.held.insert("SPY".into(), Held { symbol: "SPY".into(), opt: None, n: 4.0, cost: 590.0 });
-    o.held.insert("XLE".into(), Held { symbol: "XLE".into(), opt: None, n: 49.8f64.round(), cost: 50.0 });
+    o.held.insert("SPY".into(), own("SPY", 4.0, 590.0));
+    o.held.insert("XLE".into(), own("XLE", 49.8, 50.0));
     // SPY goes, XLK is sold short, and XLE is close enough to leave alone.
-    assert_eq!(d.prepare(&d.ideas[0], 5_000.0, &mut o), 2);
+    assert_eq!(d.prepare(&d.ideas[0], 5_000.0, &mut o), Some(2));
     let got: Vec<_> = o.list.iter().map(|q| (q.words(), q.limit, q.state)).collect();
     assert_eq!(got, [("Sell 25 XLK".into(), 99.0, State::Waiting), ("Sell 4 SPY".into(), 594.0, State::Waiting)]);
     o.age(now() + 9_999);
     assert_eq!(o.list[0].state, State::Waiting, "a basket waits for the next open, not two minutes");
+    // Nothing is prepared before the account says what it holds.
+    assert_eq!(d.prepare(&d.ideas[0], 5_000.0, &mut Orders::new(Route::Ask, Limits::default(), None)), None);
+    // If that changes in the meantime, the order would overshoot, so it is refused. A sent order that fills changes nothing.
+    o.held.insert("SPY".into(), own("SPY", 1.0, 590.0));
+    let keys: Vec<_> = o.list.iter().map(|q| q.key.clone()).collect();
+    assert_eq!(keys.iter().map(|k| o.release(k, false)).collect::<Vec<_>>(), [true, false]);
+    assert!(state(&mut o, &keys[1]).1.starts_with("What you hold of SPY has changed since this was prepared"));
+    let q = o.find(&keys[0]).unwrap().clone();
+    assert_eq!((q.from, o.refuse(&q)), (Some(0.0), None), "asked again as it leaves");
     let dir = std::env::temp_dir().join(format!("northbook-test-baskets-{}", std::process::id()));
     let csv = d.basket(&d.ideas[0], 5_000.0, &Orders::new(Route::Tell, Limits::default(), None), &dir).unwrap();
     let text = std::fs::read_to_string(&csv).unwrap();
@@ -397,13 +704,21 @@ struct Gateway(Child, u16);
 impl Gateway {
     fn start(port: u16, more: &[&str]) -> Gateway {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-        let c = Command::new(root.join(".venv/Scripts/python.exe")).args(["-m", "northbook.ibkr.fakegateway", "--port", &port.to_string()]).args(more).current_dir(root).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        let c = Command::new(root.join(".venv/Scripts/python.exe")).args(["-m", "northbook.ibkr.fakegateway", "--steer", "--port", &port.to_string()]).args(more).current_dir(root).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
         let t = Instant::now();
         while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
             assert!(t.elapsed().as_secs() < 30, "the stand-in gateway did not start");
             std::thread::sleep(Duration::from_millis(100));
         }
         Gateway(c, port)
+    }
+    /// Have it do what a person can do in TWS, or be difficult. See FakeGateway.steer.
+    fn steer(&self, line: &str) {
+        let mut s = std::net::TcpStream::connect(("127.0.0.1", self.1 + 1000)).unwrap();
+        let mut said = String::new();
+        writeln!(s, "{line}").unwrap();
+        std::io::BufRead::read_line(&mut std::io::BufReader::new(s), &mut said).unwrap();
+        assert_eq!(said, "ok\n", "{line}");
     }
 }
 impl Drop for Gateway {
@@ -415,8 +730,15 @@ impl Drop for Gateway {
 
 fn until(w: &Mutex<World>, what: &str, f: impl Fn(&World) -> bool) {
     let t = Instant::now();
-    while !f(&feed::take(w)) {
-        assert!(t.elapsed().as_secs() < 25, "{what}: {:?} {:?} {:#?}", feed::take(w).link, feed::take(w).orders.paper, feed::take(w).orders.list.last());
+    loop {
+        {
+            let w = feed::take(w);
+            if f(&w) {
+                return;
+            }
+            let o = &w.orders;
+            assert!(t.elapsed().as_secs() < 25, "{what}: {:?} {:?} {:?} {:?} {:#?}", w.link, o.paper, o.alarm, o.held, o.list.last());
+        }
         std::thread::sleep(Duration::from_millis(20));
     }
 }
@@ -430,8 +752,16 @@ fn desk(port: u16, route: Route) -> Arc<Mutex<World>> {
     feed::connect(w.clone(), port, "SPY".into(), || ());
     broker::connect(w.clone(), port, || ());
     until(&w, "prices", |w| w.link == Link::Live && w.src == Source::Ib { symbol: "SPY".into(), stand_in: true });
-    until(&w, "account", |w| matches!(w.orders.paper, Paper::Live { stand_in: true, .. }) && w.orders.positions_in && w.orders.pnl.is_some());
+    account(&w);
     w
+}
+
+fn account(w: &Mutex<World>) {
+    until(w, "account", |w| matches!(w.orders.paper, Paper::Live { stand_in: true, .. }) && w.orders.positions_in && w.orders.pnl.is_some());
+}
+
+fn note(w: &Mutex<World>, k: &str) -> (State, String) {
+    state(&mut feed::take(w).orders, k)
 }
 
 /// Raise a signal as if an alert had fired. Returns once there is a record of it.
@@ -473,17 +803,155 @@ fn shares_go_out_fill_and_come_back() {
     until(&w, "flat", |w| w.orders.held.is_empty());
     let k = fire(&w, Act::Close, 1.0);
     is(&w, &k, State::Skipped);
-    // The gateway goes while an order is open, and a new one has never heard of it.
-    feed::take(&w).orders.route = Route::Hold;
+    // The gateway goes while one order is open and another is unsent in TWS. A new one has never heard of either.
+    g.steer("fills off");
     let k = fire(&w, Act::Buy, 0.1);
-    is(&w, &k, State::Held);
+    is(&w, &k, State::Working);
+    feed::take(&w).orders.route = Route::Hold;
+    let h = fire(&w, Act::Buy, 0.1);
+    is(&w, &h, State::Held);
     drop(g);
     is(&w, &k, State::Unknown);
     until(&w, "failure", |w| matches!(w.orders.paper, Paper::Failed(_)) && w.orders.alarm.is_some());
+    assert_eq!(note(&w, &h).0, State::Held);
     let g = Gateway::start(4921, &[]);
     broker::connect(w.clone(), g.1, || ());
     is(&w, &k, State::Cancelled);
-    assert!(feed::take(&w).orders.find(&k).unwrap().note.contains("no longer open at IBKR"));
+    assert!(note(&w, &k).1.contains("no longer open at IBKR"));
+    account(&w);
+    feed::take(&w).orders.cancel(&h, "Cancelling: you asked");
+    is(&w, &h, State::Cancelled);
+    assert_eq!(note(&w, &h).1, "TWS no longer has it");
+}
+
+#[test]
+#[ignore]
+fn an_order_left_in_tws_is_the_users() {
+    let g = Gateway::start(4925, &[]);
+    let w = desk(g.1, Route::Hold);
+    g.steer("fills off");
+    let k = fire(&w, Act::Buy, 0.1);
+    is(&w, &k, State::Held);
+    // Transmitted a minute and a half later, it gets a minute of its own.
+    feed::take(&w).orders.find(&k).unwrap().sent -= 90;
+    g.steer("transmit");
+    is(&w, &k, State::Working);
+    feed::take(&w).orders.age(now() + 30);
+    assert_eq!(note(&w, &k), (State::Working, "Sent from TWS".into()));
+    g.steer("drop SPY");
+    is(&w, &k, State::Cancelled);
+    // One still unsent outlives a new connection, and can be cancelled over it.
+    let k = fire(&w, Act::Buy, 0.1);
+    is(&w, &k, State::Held);
+    broker::connect(w.clone(), g.1, || ());
+    account(&w);
+    assert_eq!(note(&w, &k).0, State::Held);
+    feed::take(&w).orders.cancel(&k, "Cancelling: you asked");
+    is(&w, &k, State::Cancelled);
+    assert_eq!(note(&w, &k).1, "You asked");
+    // One that is transmitted while nobody listens is found again.
+    let k = fire(&w, Act::Buy, 0.1);
+    is(&w, &k, State::Held);
+    feed::take(&w).orders.send.take().unwrap().send(Cmd::Stop).unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    g.steer("transmit");
+    assert_eq!(note(&w, &k).0, State::Held);
+    broker::connect(w.clone(), g.1, || ());
+    is(&w, &k, State::Working);
+}
+
+#[test]
+#[ignore]
+fn a_stop_does_not_wait_for_a_lookup() {
+    let g = Gateway::start(4926, &[]);
+    let w = desk(g.1, Route::Send);
+    g.steer("fills off");
+    g.steer("mute XLF");
+    let a = fire(&w, Act::Buy, 0.1);
+    is(&w, &a, State::Working);
+    // IBKR never answers about XLF, and an order for SPY queues behind it.
+    let b = {
+        let s = Signal { symbol: "XLF".into(), shares: 5.0, why: "test".into(), price: Price::Close, bid: 60.0, ask: 60.0, edge: None };
+        let mut w = feed::take(&w);
+        let k = w.orders.add(&s, 200.0, State::Waiting, Some(("R5".into(), new_york(now()).date().to_string())));
+        assert!(w.orders.release(&k, false));
+        k
+    };
+    let c = fire(&w, Act::Buy, 0.1);
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!([&b, &c].map(|k| note(&w, k).0), [State::Sending; 2]);
+    let t = Instant::now();
+    feed::take(&w).orders.stop("test");
+    assert_eq!([&b, &c].map(|k| note(&w, k).0), [State::Cancelled; 2]);
+    is(&w, &a, State::Cancelled);
+    println!("the open order was cancelled in {:?}", t.elapsed());
+    assert!(t.elapsed() < Duration::from_secs(2));
+    // Once the lookup has given up, new orders go out, and those two stay where they are.
+    feed::take(&w).orders.route = Route::Send;
+    g.steer("fills on");
+    let d = fire(&w, Act::Buy, 0.2);
+    is(&w, &d, State::Filled);
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!([&b, &c].map(|k| note(&w, k).0), [State::Cancelled; 2]);
+    assert_eq!(feed::take(&w).orders.held["SPY"].n, 20.0);
+}
+
+#[test]
+#[ignore]
+fn positions_elsewhere_are_not_ours_to_sell() {
+    let g = Gateway::start(4927, &[]);
+    g.steer("hold SHOP CAD 100 90");
+    g.steer("hold SPY USD 50 600 DU2");
+    g.steer("hold XLE USD 40.5 50");
+    let w = desk(g.1, Route::Send);
+    assert_eq!(feed::take(&w).orders.held.iter().map(|(k, h)| (k.clone(), h.n)).collect::<Vec<_>>(), [("XLE".to_string(), 40.5)]);
+    let k = fire(&w, Act::Close, 1.0);
+    assert_eq!(note(&w, &k), (State::Skipped, "There is no position to close".into()));
+    // Whole shares are sold, and the rest is named.
+    feed::take(&w).orders.close("XLE", "test", Price::StandIn, 50.0, 50.01);
+    until(&w, "the sale", |w| w.orders.list.last().is_some_and(|q| q.symbol == "XLE" && q.qty == 40.0 && q.state == State::Filled));
+    until(&w, "the new list", |w| w.orders.moved.is_empty() && w.orders.held.get("XLE").is_some_and(|h| h.n == 0.5));
+    feed::take(&w).orders.carry_on("XLE", 50.0, 50.01);
+    assert!(feed::take(&w).orders.alarm.as_deref().unwrap().starts_with("0.5000 of a share of XLE is still held"));
+    // Sold by hand in TWS between the question and the yes.
+    g.steer("hold SPY USD 30 600");
+    until(&w, "a purchase by hand", |w| w.orders.held.get("SPY").is_some_and(|h| h.n == 30.0));
+    feed::take(&w).orders.route = Route::Ask;
+    let k = fire(&w, Act::Close, 1.0);
+    is(&w, &k, State::Waiting);
+    g.steer("hold SPY USD 0 600");
+    until(&w, "the sale by hand", |w| !w.orders.held.contains_key("SPY"));
+    assert!(!feed::take(&w).orders.release(&k, false));
+    assert_eq!(note(&w, &k), (State::Refused, "There is nothing left to close".into()));
+}
+
+#[test]
+#[ignore]
+fn closing_waits_for_a_buy_and_follows_the_price() {
+    let g = Gateway::start(4928, &[]);
+    let w = desk(g.1, Route::Send);
+    g.steer("fills off");
+    let b = fire(&w, Act::Buy, 0.2);
+    is(&w, &b, State::Working);
+    let k = fire(&w, Act::Close, 1.0);
+    assert_eq!((note(&w, &b).0, note(&w, &k)), (State::Cancelled, (State::Skipped, "There is no position to close".into())));
+    // IBKR reports the position before the fill, and the alert to close comes in the same moment: it sells 20, not 40.
+    g.steer("early on");
+    g.steer("fills on");
+    let b = fire(&w, Act::Buy, 0.2);
+    is(&w, &b, State::Filled);
+    g.steer("fills off");
+    let s = fire(&w, Act::Close, 1.0);
+    is(&w, &s, State::Working);
+    // A minute goes by, so it is cancelled and offered again at the price then.
+    feed::take(&w).orders.age(now() + 62);
+    is(&w, &s, State::Cancelled);
+    until(&w, "a second sale", |w| w.orders.list.last().is_some_and(|q| q.key != s && q.closing && q.state == State::Working));
+    g.steer("fills on");
+    until(&w, "flat", |w| w.orders.held.is_empty() && w.orders.closing().is_empty());
+    let o = &feed::take(&w).orders;
+    assert_eq!(o.list.iter().filter(|q| q.closing).map(|q| (q.qty, q.state)).collect::<Vec<_>>(), [(20.0, State::Cancelled), (20.0, State::Filled)]);
+    assert_eq!(o.alarm, None);
 }
 
 #[test]

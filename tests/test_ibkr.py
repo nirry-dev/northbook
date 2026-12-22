@@ -125,6 +125,30 @@ def test_stand_in_cancels_holds_and_rejects_like_ibkr():
     run(f)
 
 
+def test_stand_in_does_what_a_test_asks():
+    async def f(g, d):
+        spy, held = await d.contract("SPY"), lambda: {(p.account, p.contract.symbol, p.contract.currency): p.position for p in d.ib.positions()}
+        g.steer("fills off")
+        t = await d.paper_limit(spy, "BUY", 5, 700.0)
+        await until(lambda: t.orderStatus.status == "Submitted")
+        await asyncio.sleep(.2)
+        assert not t.fills
+        g.steer("drop SPY")
+        await until(lambda: t.orderStatus.status == "Cancelled")
+        g.steer("hold SHOP CAD 100 90")
+        g.steer("hold SPY USD 7 600 DU2")
+        await until(lambda: held() == {(g.account, "SHOP", "CAD"): 100, ("DU2", "SPY", "USD"): 7})
+        h = d.ib.placeOrder(spy, LimitOrder("BUY", 1, 700.0, transmit=False))
+        await asyncio.sleep(.1)
+        g.steer("fills on")
+        g.steer("transmit")
+        await until(lambda: h.orderStatus.status == "Filled")
+        g.steer("mute XLF")
+        with pytest.raises(asyncio.TimeoutError):
+            await asyncio.wait_for(d.contract("XLF"), .5)
+    run(f)
+
+
 def test_stand_in_waits_for_the_open():
     async def f(g, d):
         c = await d.contract("XLE")
@@ -205,6 +229,10 @@ def test_guard_sizes_and_registered_accounts():
     for a, why in ((("BUY", 100, 600.0), "cap"), (("BUY", 1.5, 600.0), "whole"), (("BUY", 1, float("nan")), "limit"), (("BUY", 0, 6.), "whole")):
         with pytest.raises(OrderRefused, match=why):
             Guard(4002, "DU1").check(c, *a)
+    Guard(4002, "DU1").check(c, "SELL", 100, 600.0, position=100)          # getting out is never too large
+    Guard(4002, "DU1").check(c, "BUY", 100, 600.0, position=-100)
+    with pytest.raises(OrderRefused, match="cap"):
+        Guard(4002, "DU1").check(c, "SELL", 101, 600.0, position=100)
     Guard(4002, "DU1", "tfsa").check(c, "SELL", 5, 600.0, position=5)
     with pytest.raises(OrderRefused, match="short"):
         Guard(4002, "DU1", "tfsa").check(c, "SELL", 6, 600.0, position=5)

@@ -83,6 +83,7 @@ pub struct Ticket {
     pub sell: bool,
     pub qty: f64,
     pub limit: f64,
+    /// Negative when short.
     pub held: f64,
 }
 
@@ -98,7 +99,8 @@ impl Ticket {
         let (label, _, canadian) = VENUES[self.venue];
         let sym = if self.symbol.trim().is_empty() { "This" } else { self.symbol.trim() };
         let v = self.qty * self.limit;
-        let short = self.sell && self.qty > self.held;
+        let short = self.sell && self.qty > self.held.max(0.0);
+        let out = if self.sell { self.held >= self.qty } else { -self.held >= self.qty };
         let c = |ok: bool, what, good: String, bad: String| Check { ok, what, why: if ok { good } else { bad } };
         vec![
             c(self.paper, "Paper account", "Paper port and account".into(), "Live accounts are refused. The lab only accepts paper accounts".into()),
@@ -107,7 +109,7 @@ impl Ticket {
               else { "Only orders in US dollars are supported".into() }),
             c(self.qty > 0.0 && self.qty.fract() == 0.0, "Whole shares", format!("{} shares", crate::fmt::num(self.qty, 0)), "Quantity must be a whole number of shares".into()),
             c(self.limit > 0.0, "Limit price", "Limit order".into(), "Only limit orders are supported".into()),
-            c(v <= MAX_NOTIONAL, "Order size", format!("{} of the {} cap", crate::fmt::usd(v, 0), crate::fmt::usd(MAX_NOTIONAL, 0)),
+            c(out || v <= MAX_NOTIONAL, "Order size", if v > MAX_NOTIONAL { "Getting out of a position has no cap".into() } else { format!("{} of the {} cap", crate::fmt::usd(v, 0), crate::fmt::usd(MAX_NOTIONAL, 0)) },
               format!("{} is over the {} cap for one order", crate::fmt::usd(v, 0), crate::fmt::usd(MAX_NOTIONAL, 0))),
             c(self.profile == 0 || !short, "Short selling", if short { "Allowed in a margin account".into() } else { "Not a short sale".into() }, format!("A {} account cannot sell short", if self.profile == 1 { "cash" } else { PROFILES[self.profile] })),
         ]

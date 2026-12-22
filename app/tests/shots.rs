@@ -12,8 +12,8 @@ fn account(h: &mut H) {
     let o = &mut w.orders;
     (o.route, o.paper, o.positions_in, o.pnl) = (Route::Ask, Paper::Live { account: "DU0000000".into(), stand_in: false }, true, Some(-18.4));
     let opt = Opt { expiry: "20270122".into(), strike: 715.0, call: true };
-    o.held.insert("SPY".into(), Held { symbol: "SPY".into(), opt: None, n: 7.0, cost: 715.31 });
-    o.held.insert("SPY Jan 22 715 call".into(), Held { symbol: "SPY".into(), opt: Some(opt.clone()), n: 1.0, cost: 14.2 });
+    o.held.insert("SPY".into(), Held { symbol: "SPY".into(), opt: None, n: 7.0, cost: 715.31, id: 0 });
+    o.held.insert("SPY Jan 22 715 call".into(), Held { symbol: "SPY".into(), opt: Some(opt.clone()), n: 1.0, cost: 14.2, id: 0 });
     let s = |n: f64, why: &str| Signal { symbol: "SPY".into(), shares: n, why: why.into(), price: Price::Ibkr, bid: 715.9, ask: 715.91, edge: None };
     for (n, st, note) in [(5.0, State::Told, ""), (300.0, State::Refused, "$214,884 is over the $25,000 cap for one order"), (7.0, State::Filled, ""), (-7.0, State::Expired, "Two minutes passed, so the price is out of date"),
                           (7.0, State::Skipped, "The forecast is 0.3¢ a share. Getting in and out costs 11.4¢"), (3.0, State::Working, ""), (6.0, State::Waiting, "")] {

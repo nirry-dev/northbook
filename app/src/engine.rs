@@ -203,6 +203,11 @@ impl Lot {
     pub fn worth(&self, t: f64, mid: f64, vol: f64) -> options::Greeks {
         options::price(mid / 100.0, self.strike, (self.days - (t - self.t) / 86400.0) / 365.0, vol, self.call)
     }
+    /// More than 1% in the money, halfway between the choices the app offers.
+    pub fn inside(&self, mid: f64) -> bool {
+        let s = mid / 100.0;
+        (if self.call { s - self.strike } else { self.strike - s }) > 0.01 * s
+    }
 }
 
 impl Account {
@@ -495,9 +500,45 @@ impl Engine {
         self.log.push_back(Note { t: self.now as f64, who, text, alert });
     }
 
+    /// Replace every alert. Each can fire as soon as its limit is passed.
     pub fn set_rules(&mut self, rules: Vec<Rule>) {
         self.tripped = vec![None; rules.len()];
         self.rules = rules;
+    }
+
+    pub fn add_rule(&mut self, r: Rule) {
+        self.rules.push(r);
+        self.tripped.push(None);
+    }
+
+    pub fn remove_rule(&mut self, i: usize) {
+        self.rules.remove(i);
+        self.tripped.remove(i);
+    }
+
+    /// Edit one alert and leave the others as they are. One that trades is switched off by any change but its own
+    /// tick, so it cannot act half finished, and once ticked it waits for its limit to be crossed.
+    pub fn change_rule(&mut self, i: usize, r: Rule) {
+        let old = std::mem::replace(&mut self.rules[i], r);
+        if r.act.trades() {
+            let ticked = r == Rule { on: true, ..old } && !old.on;
+            self.rules[i].on = ticked;
+            if ticked {
+                self.tripped[i] = Some(self.now.saturating_sub(60));
+            }
+        } else if r.metric != old.metric || r.above != old.above {
+            self.tripped[i] = None;
+        }
+    }
+
+    /// Whether an alert has to see its value back inside the limit before it can fire.
+    pub fn spent(&self, i: usize) -> bool {
+        self.tripped[i].is_some()
+    }
+
+    /// Prices of the same stock go on after a break, so alerts that had fired stay spent.
+    pub fn resume(&mut self, old: &Engine) {
+        self.tripped = old.tripped.iter().map(|t| t.map(|_| 0)).collect();
     }
 
     pub fn ready(&self) -> bool {

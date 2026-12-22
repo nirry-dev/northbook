@@ -9,6 +9,16 @@ pub const YEAR: f64 = 252.0 * 23400.0;
 /// 1990 to 2007 (Eraker, The Volatility Premium).
 pub const RICH: f64 = 1.2;
 
+/// Bid-ask spread a practice order pays on an option worth `price`, dollars a share; `inside` is in the money.
+/// For SPY it covers the worst of the twelve choices on a real day (northbook/real/options.py). The rest is assumed.
+pub fn spread(symbol: &str, price: f64, inside: bool) -> f64 {
+    match (symbol, inside) {
+        ("SPY", false) => (0.01 * price).max(0.01),
+        ("SPY", true) => (0.03 * price).max(0.01),
+        _ => (0.02 * price).max(0.02),
+    }
+}
+
 /// Clearing, regulatory and exchange fees per contract, US$. Assumed: they vary by exchange.
 const OTHER: f64 = 0.10;
 

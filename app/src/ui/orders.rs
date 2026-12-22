@@ -72,7 +72,11 @@ pub fn answer(ui: &mut Ui, o: &mut Orders, key: &str) {
         o.cancel(key, "");
     }
     let b = Button::new(RichText::new(if o.route == Route::Hold { "Put in TWS" } else { "Send" }).font(strong(14.5))).stroke(Stroke::new(1.5, TEAL));
-    if ui.add_enabled(matches!(o.paper, Paper::Live { .. }), b).on_hover_text("To the paper account").on_disabled_hover_text("Connect the paper account first").clicked() {
+    // The next order takes this one's place, so the second click of a double click must not send it too.
+    let (id, t) = (Id::unique("sent"), ui.input(|i| i.time));
+    let calm = ui.data(|d| d.get_temp::<f64>(id)).is_none_or(|last| t - last > 0.7);
+    if ui.add_enabled(matches!(o.paper, Paper::Live { .. }), b).on_hover_text("To the paper account").on_disabled_hover_text("Connect the paper account first").clicked() && calm {
+        ui.data_mut(|d| d.insert_temp(id, t));
         o.release(key, o.route == Route::Hold);
     }
 }
@@ -164,7 +168,7 @@ fn daily(ui: &mut Ui, o: &mut Orders, s: &mut Page) {
     ui.horizontal(|ui| {
         if s.busy.is_some() {
             ui.spinner();
-        } else if ui.add_enabled(s.lab.is_some(), Button::new("Update")).on_hover_text("Get new prices and work the ideas out again. Uses IBKR if it is running, then Tiingo if you have set a key, else IEX's free file, about 10 GB a day").on_disabled_hover_text("The lab folder this program was built from is gone").clicked() {
+        } else if ui.add_enabled(s.lab.is_some(), Button::new("Update")).on_hover_text("Get new prices and work the ideas out again. Uses IBKR if it is running, then Tiingo if you have set a key, else IEX's free file: about 10 GB a day, and some mornings it comes only after the open").on_disabled_hover_text("The lab folder this program was built from is gone").clicked() {
             let ctx = ui.ctx().clone();
             s.busy = s.lab.clone().map(|l| daily::update(l, move || ctx.request_repaint()));
             s.said = "Starting the lab".into();
@@ -207,16 +211,16 @@ fn daily(ui: &mut Ui, o: &mut Orders, s: &mut Page) {
         }
     });
     ui.horizontal(|ui| {
-        if ui.add_enabled(!lines.is_empty(), Button::new("Prepare these orders")).on_hover_text("List them below for your yes").clicked() {
-            let n = d.prepare(idea, s.capital, o);
-            s.said = if n == 0 { "The account already holds this. Nothing to do.".into() } else { String::new() };
+        let b = ui.add_enabled(!lines.is_empty() && o.positions_in, Button::new("Prepare these orders")).on_hover_text("List them below for your yes");
+        if b.on_disabled_hover_text(if o.positions_in { "It wants nothing traded" } else { "Connect the paper account first. The orders start from what it holds" }).clicked() {
+            s.said = if d.prepare(idea, s.capital, o) == Some(0) { "The account already holds this. Nothing to do.".into() } else { String::new() };
         }
         if let Some(dir) = &s.dir {
             if ui.add_enabled(!lines.is_empty(), Button::new("Save for TWS")).on_hover_text("A basket file. In TWS choose File, Import, Basket").clicked() {
                 s.said = match d.basket(idea, s.capital, o, &dir.join("baskets")) {
                     Ok(f) => {
                         let _ = std::process::Command::new("explorer").arg("/select,").arg(&f).spawn();
-                        format!("Saved {}", f.file_name().unwrap_or_default().to_string_lossy())
+                        format!("Saved {}{}", f.file_name().unwrap_or_default().to_string_lossy(), if o.positions_in { "" } else { ". It assumes you hold none of these funds, because the paper account isn't connected" })
                     }
                     Err(e) => format!("Could not save it: {e}"),
                 };
@@ -293,7 +297,8 @@ fn record(ui: &mut Ui, o: &mut Orders) {
                 p.circle_filled(pos2(r.left() + 82.0, y), 4.0, colour(q.state));
                 p.text(pos2(r.left() + 94.0, y), Align2::LEFT_CENTER, name, body(14.0), INK);
                 p.text(pos2(r.left() + 222.0, y), Align2::LEFT_CENTER, &what, strong(14.0), INK);
-                let can = q.state.open() && !q.note.starts_with("Cancel");
+                // Asking again does no harm, and helps when the first cancel got lost.
+                let can = q.state.open() && (!q.unwanted || matches!(o.paper, Paper::Live { .. }));
                 let x0 = r.left() + 560.0;
                 let x1 = r.right() - if can { 80.0 } else { 0.0 };
                 let mut job = text::LayoutJob::simple_singleline(note.clone(), body(14.0), DIM);
@@ -355,6 +360,9 @@ fn account(ui: &mut Ui, o: &mut Orders, port: u16) {
             }
             pair(ui, "Today", o.pnl.map_or("not known yet".into(), |p| usd(p, 2)), tone(o.pnl.unwrap_or(0.0)));
             pair(ui, "Sent today", format!("{} of {}", o.sent_today(), o.limits.per_day), INK);
+            for s in o.closing() {
+                pair(ui, "Closing", s.into(), INK);
+            }
             if o.positions_in && o.held.is_empty() {
                 pair(ui, "Holding", "nothing".into(), INK);
             }

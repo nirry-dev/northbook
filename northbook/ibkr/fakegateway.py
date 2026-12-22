@@ -84,6 +84,7 @@ class FakeGateway:
         self.server, self.tasks = None, set()
         self.book, self.done, self.held, self.quotes = {}, [], {}, {}        # orders, executions, shares by contract, live quotes
         self.cash, self.watch, self.pnl = 0.0, set(), {}
+        self.mute, self.early, self.others = set(), False, {}               # see steer()
 
     async def __aenter__(self):
         self.server = await asyncio.start_server(self._client, "127.0.0.1", self.port)
@@ -144,12 +145,14 @@ class FakeGateway:
                 return w.close()
             self.clients[w] = me
             self._send(w, 9, "NextValidId", orderId=self._top(me) + 1)
-            self._send(w, 15, "ManagedAccounts", accountsList=self.account)
+            self._send(w, 15, "ManagedAccounts", accountsList=",".join([self.account, *sorted({a for a, _ in self.others})]))
         elif mid == 8:
             self._send(w, 9, "NextValidId", orderId=self._top(self.clients[w]) + 1)
         elif mid == 61:
             for cid in self.held:
                 self._position(w, cid)
+            for who, cid in self.others:
+                self._position(w, cid, who)
             self._send(w, 62, "PositionEnd")
             self.watch.add(w)
         elif mid == 64:
@@ -170,6 +173,8 @@ class FakeGateway:
                 if q.executionFilter.clientId in (0, r.client):
                     self._execution(w, r, x, fee, q.reqId)
             self._send(w, 55, "ExecutionDetailsEnd", reqId=q.reqId)
+        elif mid == 9 and read("ContractDataRequest").contract.symbol in self.mute:
+            pass
         elif mid == 9 and read("ContractDataRequest").contract.secType == "OPT":
             q = read("ContractDataRequest")
             c = q.contract
@@ -291,6 +296,41 @@ class FakeGateway:
         r.state = "Submitted"
         self._show(r)
 
+    def steer(self, line):
+        """One command from a test: what a person can do in TWS, or a way for a gateway to be difficult.
+
+        fills on|off                          whether orders fill
+        early on|off                          report a position before the fill that changed it
+        mute [SYMBOL ...]                     never answer lookups of these, as TWS has been seen to do
+        transmit                              press Transmit on every held order
+        drop SYMBOL                           cancel its working orders by hand
+        hold SYMBOL CURRENCY SHARES COST [ACCOUNT]   change a position by hand, or one in another account
+        """
+        what, *a = line.split()
+        if what in ("fills", "early"):
+            setattr(self, what, a[0] == "on")
+        elif what == "mute":
+            self.mute = set(a)
+        elif what == "transmit":
+            for (client, oid), r in list(self.book.items()):
+                if r.state == "Held":
+                    self.release(client, oid)
+        elif what == "drop":
+            for r in self.book.values():
+                if r.state in WORKING and r.contract.symbol == a[0]:
+                    r.state = "Cancelled"
+                    w = self._to(r)
+                    if w:
+                        self._status(r, w)
+                        self._error(w, r.order.orderId, 202, "Order Canceled - reason:")
+        elif what == "hold":
+            cid, who = MASTER[a[0], a[1]][0], a[4] if len(a) > 4 else None
+            (self.others if who else self.held)[(who, cid) if who else cid] = float(a[2]), float(a[3])
+            for w in self.watch:
+                self._position(w, cid, who)
+        else:
+            raise ValueError(line)
+
     def _to(self, r):
         return next((w for w, c in self.clients.items() if c == r.client), None)
 
@@ -308,9 +348,9 @@ class FakeGateway:
         self._send(w, 11, "ExecutionDetails", reqId=req, contract=r.contract, execution=x)
         self._send(w, 59, "CommissionAndFeesReport", execId=x["execId"], commissionAndFees=fee, currency="USD")
 
-    def _position(self, w, cid):
-        n, cost = self.held[cid]
-        self._send(w, 61, "Position", account=self.account, contract=self._describe(cid), position=f"{n:g}", avgCost=cost * self._size(cid))
+    def _position(self, w, cid, who=None):
+        n, cost = self.others[who, cid] if who else self.held[cid]
+        self._send(w, 61, "Position", account=who or self.account, contract=self._describe(cid), position=f"{n:g}", avgCost=cost * self._size(cid))
 
     def _size(self, cid):
         return 100 if cid in self.options else 1
@@ -320,8 +360,8 @@ class FakeGateway:
             o = self.options[cid]
             return dict(conId=cid, symbol=o.symbol, secType="OPT", lastTradeDateOrContractMonth=o.expiry, strike=o.strike, right="C" if o.call else "P", multiplier=100.0,
                         exchange="SMART", currency="USD", localSymbol=f"{o.symbol:<6}{o.expiry[2:]}{'C' if o.call else 'P'}{round(o.strike * 1000):08d}", tradingClass=o.symbol)
-        sym, (_, prim, *_) = next((k[0], v) for k, v in MASTER.items() if v[0] == cid)
-        return dict(conId=cid, symbol=sym, secType="STK", exchange=prim, currency="USD")
+        (sym, cur), (_, prim, *_) = next((k, v) for k, v in MASTER.items() if v[0] == cid)
+        return dict(conId=cid, symbol=sym, secType="STK", exchange=prim, currency=cur)
 
     # --- options
 
@@ -424,11 +464,14 @@ class FakeGateway:
         if r.filled >= float(r.order.totalQuantity):
             r.state = "Filled"
         w = self._to(r)
+        if self.early:
+            for v in self.watch:
+                self._position(v, cid)
         if w:
             self._send(w, 11, "ExecutionDetails", reqId=-1, contract=r.contract, execution=x)
             self._show(r)
             self._send(w, 59, "CommissionAndFeesReport", execId=x["execId"], commissionAndFees=fee, currency="USD")
-        for v in self.watch:
+        for v in () if self.early else self.watch:
             self._position(v, cid)
         for v in list(self.pnl) if first or r.state == "Filled" else ():
             self._profit(v)
@@ -501,8 +544,18 @@ class FakeGateway:
             await asyncio.sleep(0.02)
 
 
-async def _main(port, speed, session, delayed):
+async def _main(port, speed, session, delayed, steer):
     async with FakeGateway(port=port, speed=speed, account=STAND_IN, session=session, delayed=delayed) as g:
+        async def listen(r, w):
+            while line := await r.readline():
+                try:
+                    g.steer(line.decode())
+                    w.write(b"ok\n")
+                except (ValueError, KeyError, IndexError) as e:
+                    w.write(f"{e!r}\n".encode())
+            w.close()
+        if steer:
+            await asyncio.start_server(listen, "127.0.0.1", port + 1000)
         print(f"fake IB Gateway on 127.0.0.1:{g.port}, account {g.account}, simulated prices", flush=True)
         await asyncio.Event().wait()
 
@@ -512,5 +565,6 @@ if __name__ == "__main__":
     p.add_argument("--speed", type=float, default=1.0)
     p.add_argument("--session", choices=("open", "before", "closed"), default="open", help="whether its market is open")
     p.add_argument("--delayed", action="store_true", help="quote options 15 minutes late, as without a data subscription")
+    p.add_argument("--steer", action="store_true", help="take a test's commands on the port 1,000 above (see FakeGateway.steer)")
     a = p.parse_args()
-    asyncio.run(_main(a.port, a.speed, a.session, a.delayed))
+    asyncio.run(_main(a.port, a.speed, a.session, a.delayed, a.steer))
