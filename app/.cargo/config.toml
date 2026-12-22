@@ -1,0 +1,3 @@
+# Each page test draws a real window. One for every processor needs about 9 GB of memory, four at a time need 2.
+[env]
+RUST_TEST_THREADS = "4"

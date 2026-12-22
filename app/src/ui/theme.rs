@@ -114,6 +114,8 @@ fn style(s: &mut Style) {
     };
     set(&mut w.noninteractive, PANEL, LINE, INK, 1.0);
     set(&mut w.inactive, RAISE, LINE, INK, 1.0);
+    // An empty tick box and the rail of a slider have no edge of their own.
+    w.inactive.bg_fill = EDGE;
     set(&mut w.hovered, RAISE, DIM, INK, 1.0);
     set(&mut w.active, LINE, TEAL, INK, 1.0);
     set(&mut w.open, RAISE, DIM, INK, 1.0);
@@ -127,6 +129,14 @@ pub fn small(s: impl Into<String>) -> RichText {
 }
 pub fn head(s: impl Into<String>, size: f32) -> RichText {
     RichText::new(s).font(strong(size)).color(INK)
+}
+
+/// A question or a form in front of everything else.
+pub fn modal<R>(ctx: &Context, id: &str, width: f32, f: impl FnOnce(&mut Ui) -> R) -> ModalResponse<R> {
+    Modal::new(Id::unique(id)).frame(Frame::popup(&ctx.global_style()).inner_margin(20)).show(ctx, |ui| {
+        ui.set_width(width);
+        f(ui)
+    })
 }
 
 /// The one filled button on a view.
@@ -143,6 +153,11 @@ pub fn primary(ui: &mut Ui, text: &str) -> Response {
     .inner
 }
 
+/// A low button that sits in a line of text.
+pub fn slight(text: &str) -> Button<'_> {
+    Button::new(text).small().min_size(vec2(0.0, 23.0))
+}
+
 /// A row of mutually exclusive choices. True when one was clicked, even the one that is on.
 pub fn choose<T: PartialEq + Copy>(ui: &mut Ui, now: &mut T, items: &[(T, &str)]) -> bool {
     let mut hit = false;
@@ -153,6 +168,7 @@ pub fn choose<T: PartialEq + Copy>(ui: &mut Ui, now: &mut T, items: &[(T, &str)]
             let on = *now == *v;
             let text = RichText::new(*name).color(if on { DARK } else { INK });
             let r = ui.add(Button::selectable(on, text).frame_when_inactive(true));
+            focus(ui, &r);
             if r.clicked() {
                 *now = *v;
                 hit = true;
@@ -160,6 +176,26 @@ pub fn choose<T: PartialEq + Copy>(ui: &mut Ui, now: &mut T, items: &[(T, &str)]
         }
     });
     hit
+}
+
+/// A light outline around what the keyboard is on, for a control whose own colours would hide it.
+pub fn focus(ui: &Ui, r: &Response) {
+    if r.has_focus() {
+        ui.painter().rect_stroke(r.rect, 6.0, Stroke::new(1.5, INK), StrokeKind::Outside);
+    }
+}
+
+/// Bring the control that just got the keyboard's focus into view. Call it last inside a list that scrolls.
+pub fn follow(ui: &mut Ui) {
+    let key = ui.scope_id().with("focus");
+    let now = ui.memory(|m| m.focused());
+    if ui.data(|d| d.get_temp::<Option<Id>>(key)).flatten() == now {
+        return;
+    }
+    ui.data_mut(|d| d.insert_temp(key, now));
+    if let Some(r) = now.and_then(|id| ui.ctx().read_response(id)) && r.layer_id == ui.layer_id() && ui.min_rect().contains(r.rect.center()) && !ui.clip_rect().contains_rect(r.rect) {
+        ui.scroll_to_rect(r.rect.expand(10.0), None);
+    }
 }
 
 /// A labelled slider with its value on the right of the label.
@@ -199,12 +235,34 @@ pub fn draft(ui: &mut Ui, size: Vec2, name: &str, v: &mut f64, field: impl FnOnc
     r
 }
 
-/// Two columns of text: a dim name and a value on the right.
+/// Give a drop-down list a name of its own, for people who can't see what is beside it.
+pub fn named(r: &Response, name: String, value: &str) {
+    r.widget_info(|| WidgetInfo { current_text_value: Some(value.into()), ..WidgetInfo::labeled(Role::ComboBox, true, &name) });
+}
+
+/// Page Up, Page Down, Home and End move through the list this is called in.
+pub fn paged(ui: &mut Ui) {
+    let page = ui.clip_rect().height() - 24.0;
+    let by = ui.input(|i| [(Key::PageDown, -page), (Key::PageUp, page), (Key::End, -1e6), (Key::Home, 1e6)].iter().filter(|k| i.key_pressed(k.0)).map(|k| k.1).sum::<f32>());
+    if by != 0.0 && !ui.ctx().egui_wants_keyboard_input() {
+        ui.scroll_with_delta(vec2(0.0, by));
+    }
+}
+
+/// Two columns of text: a dim name and a value on the right, or under it where both don't fit.
 pub fn pair(ui: &mut Ui, name: &str, value: String, color: Color32) {
-    line(ui, 17.0, |ui| {
-        ui.label(dim(name));
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.label(RichText::new(value).color(color)));
-    });
+    let long = |ui: &Ui, s: &str| ui.painter().layout_no_wrap(s.into(), body(14.5), INK).size().x;
+    let fits = long(ui, name) + long(ui, &value) + 12.0 <= ui.available_width();
+    let put = |ui: &mut Ui| _ = ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.add(Label::new(RichText::new(value).color(color)).truncate()));
+    if fits {
+        line(ui, 17.0, |ui| {
+            ui.label(dim(name));
+            put(ui);
+        });
+    } else {
+        line(ui, 17.0, |ui| ui.add(Label::new(dim(name)).truncate()));
+        line(ui, 17.0, put);
+    }
 }
 
 pub fn rule(ui: &mut Ui) {
@@ -223,14 +281,20 @@ pub fn wide<R>(ui: &mut Ui, f: impl FnOnce(&mut Ui) -> R) -> R {
     Frame::new().inner_margin(Margin { left: 22, right: 18, top: 16, bottom: 14 }).show(ui, f).inner
 }
 
-/// The control column on the side of a view.
+/// The control column on the side of a view. Its right margin leaves room for the scroll bar: a column wider than it
+/// says it is pushes the view beside it under itself.
 pub fn rail<R>(ui: &mut Ui, id: &str, f: impl FnOnce(&mut Ui) -> R) -> R {
-    let frame = Frame::new().fill(PANEL).inner_margin(Margin { left: 17, right: 12, top: 16, bottom: 12 });
+    let frame = Frame::new().fill(PANEL).inner_margin(Margin { left: 17, right: 5, top: 16, bottom: 12 });
     Panel::right(id.to_owned())
         .exact_size(RAIL)
         .resizable(false)
         .show_separator_line(false)
         .frame(frame)
-        .show(ui, |ui| ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| { ui.set_width(RAIL - 34.0); f(ui) }).inner)
+        .show(ui, |ui| ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
+            ui.set_width(RAIL - 34.0);
+            let r = f(ui);
+            follow(ui);
+            r
+        }).inner)
         .inner
 }

@@ -96,3 +96,31 @@ def test_a_trade_far_from_the_quote_is_left_out():
     assert n > 500 and len(e.S["alpha"]) > 3000
     for k in ("alpha", "level", "ofi"):
         assert np.array_equal(np.array(e.S[k]), np.array(clean.S[k]), equal_nan=True), k
+
+
+def test_only_its_own_page_may_listen_in():
+    """A page of another site that is open in the same browser gets no prices."""
+    import argparse
+    import asyncio
+    import aiohttp
+    from aiohttp.test_utils import TestServer
+    from northbook.terminal import server
+
+    async def go():
+        async def quiet(self):
+            await asyncio.sleep(60)
+        server.Hub.simulated, kept = quiet, server.Hub.simulated
+        try:
+            async with TestServer(server.app(argparse.Namespace(feed="sim", symbol="SIM", speed=1.0))) as s, aiohttp.ClientSession() as c:
+                url, own = f"http://127.0.0.1:{s.port}/ws", f"http://127.0.0.1:{s.port}"
+                async with c.ws_connect(url, origin=own) as w:
+                    assert not w.closed
+                for more in (dict(origin="http://example.com"), dict(origin="null"), dict(headers={"Host": f"example.com:{s.port}"}, origin=f"http://example.com:{s.port}")):
+                    try:
+                        async with c.ws_connect(url, **more):
+                            raise AssertionError(more)
+                    except aiohttp.WSServerHandshakeError as e:
+                        assert e.status == 403
+        finally:
+            server.Hub.simulated = kept
+    asyncio.run(go())

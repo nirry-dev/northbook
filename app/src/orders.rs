@@ -7,9 +7,10 @@ use crate::fmt;
 use crate::options;
 use crate::rules::{Fees, MAX_NOTIONAL, Ticket};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::cell::Cell;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
@@ -25,6 +26,8 @@ const ACKNOWLEDGE: i64 = 30;
 const LAG: Duration = Duration::from_millis(1500);
 /// How often what is held is offered again, at the new price, when a sale does not fill.
 const ROUNDS: u32 = 3;
+/// The record is started afresh once it is this long, in bytes.
+const LONG: usize = 4_000_000;
 
 /// What happens when a signal fires.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,9 +48,9 @@ impl Route {
         [
             "The signal is written down. No order is made.",
             "Filled here at the current quote. Nothing leaves this app.",
-            "The order waits for your yes, then goes to your paper account.",
+            "The order waits two minutes for your yes, then it lapses.",
             "The order shows up in TWS unsent, for you to press Transmit. This needs TWS itself: IB Gateway has no order window.",
-            "The order goes to your paper account as soon as it passes every check.",
+            "The order goes to your paper account as soon as it passes every check. Each time Northbook starts, this goes back to asking.",
         ][self as usize]
     }
     /// Whether it needs a paper account.
@@ -71,7 +74,7 @@ pub struct With {
     /// Days to expiry to aim for, and how far past the money: 0.02 is 2% out, -0.02 is 2% in.
     pub days: u32,
     pub away: f64,
-    /// Hold a buy or sell of shares for up to a minute, until the forecast turns against waiting.
+    /// Hold a buy or sell of shares for up to a minute, until the balance of the book turns against waiting.
     pub wait: bool,
 }
 
@@ -83,7 +86,7 @@ impl Default for With {
 
 impl With {
     pub const DAYS: [u32; 4] = [7, 30, 60, 90];
-    pub const AWAY: [(f64, &str); 3] = [(-0.02, "2% in"), (0.0, "At the money"), (0.02, "2% out")];
+    pub const AWAY: [(f64, &str); 3] = [(-0.02, "2% in the money"), (0.0, "At today's price"), (0.02, "2% out of the money")];
     pub fn tidy(mut self) -> Self {
         if !Self::DAYS.contains(&self.days) {
             self.days = 30;
@@ -174,7 +177,7 @@ pub enum State {
 
 impl State {
     pub fn name(self) -> &'static str {
-        ["Told you", "Finding an option", "Practised", "Waiting for you", "Sending", "In TWS, not sent", "Working", "Filled", "Cancelled", "Refused", "Skipped", "Expired", "Not known"][self as usize]
+        ["Told you", "Finding an option", "Practised", "Waiting for you", "Sending", "In TWS, not sent", "Open at IBKR", "Filled", "Cancelled", "Refused", "Skipped", "Expired", "Not known"][self as usize]
     }
     /// IBKR may still act on it.
     pub fn open(self) -> bool {
@@ -261,9 +264,9 @@ impl Order {
     pub fn pending(&self) -> f64 {
         (if self.state.open() { self.qty } else { self.said } - self.filled.max(self.counted)).max(0.0)
     }
-    /// Whether it was for today's session or a later one. IBKR lists no fills from the days before.
-    fn current(&self) -> bool {
-        let today = day(now());
+    /// Whether it was for the session of this time or a later one. IBKR lists no fills from the days before.
+    fn current(&self, at: i64) -> bool {
+        let today = day(at);
         self.basket.as_ref().map_or(day(self.sent) == today, |b| b.1 >= today.to_string())
     }
     /// "40 of 100 filled at $20.00", when only a part has.
@@ -282,6 +285,10 @@ impl Order {
     /// Shares a unit stands for.
     pub fn size(&self) -> f64 {
         if self.opt.is_some() { 100.0 } else { 1.0 }
+    }
+    /// What it comes to at its limit, in dollars.
+    pub fn worth(&self) -> f64 {
+        self.qty * self.size() * self.limit
     }
     /// The position it changes: the symbol, or the option contract.
     pub fn what(&self) -> String {
@@ -393,6 +400,22 @@ pub enum Paper {
     Failed(String),
 }
 
+/// Something that went away by itself and is asked for again: 10 seconds later, then after 20, 40, and once a minute.
+#[derive(Clone, Debug)]
+pub struct Retry<T> {
+    pub what: T,
+    at: Instant,
+}
+
+impl<T> Retry<T> {
+    pub fn after(what: T, tries: u32) -> Self {
+        Retry { what, at: Instant::now() + Duration::from_secs((10u64 << tries.min(3)).min(60)) }
+    }
+    pub fn due(&self) -> bool {
+        Instant::now() >= self.at
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Cmd {
     /// Find an option for this order and ask for its quote.
@@ -422,11 +445,23 @@ pub struct Orders {
     pub cut: bool,
     /// Everything was stopped since the market last looked, so signals that wait for a better moment are void.
     pub stopped: bool,
-    /// Today's profit in the paper account, from IBKR.
+    /// Today's profit in the paper account, from IBKR, and the currency it is in.
     pub pnl: Option<f64>,
+    pub money: Option<String>,
     pub send: Option<Sender<Cmd>>,
     /// A paper connection the user asked for.
     pub wish: Option<u16>,
+    /// The port of the paper connection that worked last, when to try it again after it ended by itself, and how often that
+    /// has failed.
+    pub good: Option<u16>,
+    pub again: Option<Retry<u16>>,
+    pub tries: u32,
+    /// Orders of ours that IBKR has open and that are not in the record, once the user knows of them.
+    strays: HashSet<String>,
+    /// How many warnings there have been.
+    pub warned: u64,
+    /// The route to start with next time, when orders were only stopped to close the window.
+    pub keep: Option<Route>,
     /// What the user should see at once, and how long each stays true.
     pub alarms: Vec<(String, Until)>,
     /// The user has been told that there are no prices.
@@ -436,6 +471,8 @@ pub struct Orders {
     /// The paper account that was connected last.
     home: String,
     pub file: Option<PathBuf>,
+    /// The file ends in the middle of a line.
+    ragged: Cell<bool>,
     exits: Vec<Exit>,
     /// Closes that have nothing on sale yet, as orders for nothing. They are only in the file, for the next start to tell of.
     marks: Vec<Order>,
@@ -454,6 +491,7 @@ pub fn day(at: i64) -> time::Date {
 
 const UNCHECKED: &str = "IBKR hasn't sent today's profit yet, so your loss limit can't be checked";
 const UNSENT: &str = "Left unsent in TWS. If it is still there you can press Transmit";
+const LEFT: &str = "It was left unsent. TWS drops it when the day ends";
 /// What an order says that IBKR took too long over. It never left, so a position on its way out is offered again.
 pub const SLOW: &str = "IBKR took too long to look it up, so it was not sent";
 const ELSEWHERE: &str = "Cancelled in TWS or by IBKR";
@@ -480,14 +518,25 @@ impl Orders {
     /// `file` keeps a line for every change, so nothing sent is forgotten when the app closes.
     pub fn new(route: Route, limits: Limits, file: Option<PathBuf>) -> Orders {
         let (mut list, mut place): (Vec<Order>, HashMap<String, usize>) = Default::default();
-        if let Some(t) = file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()) {
-            for o in t.lines().filter_map(|l| serde_json::from_str::<Order>(l).ok()) {
-                match place.get(&o.key) {
-                    Some(&n) => list[n] = o,
-                    None => {
-                        place.insert(o.key.clone(), list.len());
-                        list.push(o);
-                    }
+        let (bytes, shut) = match file.as_ref().map(std::fs::read) {
+            Some(Ok(b)) => (b, None),
+            Some(Err(e)) if e.kind() != std::io::ErrorKind::NotFound => (vec![], Some(e)),
+            _ => (vec![], None),
+        };
+        // One damaged line costs that line and no other. The last one can be cut off when the computer went down.
+        let ragged = bytes.last().is_some_and(|b| *b != b'\n');
+        let lines: Vec<_> = bytes.split(|b| *b == b'\n').filter(|l| !l.trim_ascii().is_empty()).collect();
+        let mut bad = 0;
+        for (i, l) in lines.iter().enumerate() {
+            let Ok(o) = serde_json::from_str::<Order>(&String::from_utf8_lossy(l)) else {
+                bad += usize::from(!ragged || i + 1 < lines.len());
+                continue;
+            };
+            match place.get(&o.key) {
+                Some(&n) => list[n] = o,
+                None => {
+                    place.insert(o.key.clone(), list.len());
+                    list.push(o);
                 }
             }
         }
@@ -520,10 +569,24 @@ impl Orders {
         }
         // Sending without asking is switched on by hand each time the app opens.
         let route = if route == Route::Send { Route::Ask } else { route };
-        let run = format!("{:x}", now() & 0xffffff);
+        // IBKR knows orders by these names, so no two runs may share one.
+        let mut n = now() & 0xffffff;
+        while list.iter().any(|o| o.key.starts_with(&format!("NB-{n:x}-"))) {
+            n += 1;
+        }
+        let run = format!("{n:x}");
         let home = list.iter().rev().map(|o| &o.account).find(|a| !a.is_empty()).cloned().unwrap_or_default();
-        let mut o = Orders { route, spared: None, with: With::default(), limits: limits.tidy(), list, paper: Paper::Off, held: BTreeMap::new(), positions_in: false, moved: BTreeMap::new(), cut: false, stopped: false, pnl: None, send: None, wish: None, alarms: vec![], blind: false, owing: vec![], home, file, exits, marks: vec![], run, made: 0 };
+        let mut o = Orders { route, spared: None, with: With::default(), limits: limits.tidy(), list, paper: Paper::Off, held: BTreeMap::new(), positions_in: false, moved: BTreeMap::new(), cut: false, stopped: false, pnl: None, send: None, wish: None, alarms: vec![], blind: false, owing: vec![], home, file, exits, marks: vec![], run, made: 0, money: None, good: None, again: None, tries: 0, strays: HashSet::new(), warned: 0, keep: None, ragged: Cell::new(ragged) };
         o.trim(300);
+        if let Some(e) = shut {
+            o.warn(format!("Northbook can't read its record of your orders: {e}. Look in TWS for what is open"), Until::Read);
+        }
+        if bad > 0 || bytes.len() > LONG {
+            let kept = o.file.clone().is_some_and(|f| o.rewrite(&f).is_ok());
+            if bad > 0 {
+                o.warn(format!("Part of Northbook's record of your orders was damaged, so an order may be missing here. Look in TWS for what is open{}", if kept { ". The damaged file is kept as orders.old.jsonl" } else { "" }), Until::Read);
+            }
+        }
         // Written down, so that the next start does not bring these up again.
         over.iter().for_each(|q| { o.save(q); });
         for (s, what) in held {
@@ -547,6 +610,30 @@ impl Orders {
         self.list.iter_mut().rev().find(|o| o.key == key)
     }
 
+    /// Change an order and write it down as it is then.
+    pub fn edit(&mut self, key: &str, f: impl FnOnce(&mut Order)) {
+        if let Some(o) = self.find(key) {
+            f(o);
+            let o = o.clone();
+            self.save(&o);
+        }
+    }
+
+    /// Start the file again with the orders that are still listed, and keep the old one beside it.
+    fn rewrite(&self, f: &Path) -> std::io::Result<()> {
+        let new = f.with_extension("new");
+        let mut h = std::fs::File::create(&new)?;
+        for o in &self.list {
+            h.write_all(format!("{}\n", serde_json::to_string(o)?).as_bytes())?;
+        }
+        h.sync_all()?;
+        drop(h);
+        std::fs::copy(f, f.with_extension("old.jsonl"))?;
+        std::fs::rename(new, f)?;
+        self.ragged.set(false);
+        Ok(())
+    }
+
     /// Write an order down as it stands now. True when it is safely on disk.
     pub fn save(&self, o: &Order) -> bool {
         let Some(f) = &self.file else { return true };
@@ -555,10 +642,13 @@ impl Orders {
                 std::fs::create_dir_all(d)?;
             }
             let mut f = std::fs::OpenOptions::new().create(true).append(true).open(f)?;
-            f.write_all(format!("{}\n", serde_json::to_string(o)?).as_bytes())?;
+            // A line that was cut off must not swallow this one.
+            f.write_all(format!("{}{}\n", if self.ragged.get() { "\n" } else { "" }, serde_json::to_string(o)?).as_bytes())?;
             f.sync_data()
         };
-        write().is_ok()
+        let ok = write().is_ok();
+        self.ragged.set(!ok);
+        ok
     }
 
     /// Change an order and record the change.
@@ -627,10 +717,34 @@ impl Orders {
         self.spared.unwrap_or(self.route)
     }
 
+    /// Whether there is anything to stop: orders open or waiting, a position on its way out, or a way for new ones to go out.
+    pub fn busy(&self) -> bool {
+        self.way_out().paper() || self.open() > 0 || !self.closing().is_empty() || self.list.iter().any(|o| matches!(o.state, State::Waiting | State::Pricing))
+    }
+
+    /// The route that closing a position kept when the loss limit stopped everything else, to be saved.
+    pub fn spared(&self) -> Option<Route> {
+        self.spared
+    }
+
+    /// Northbook starts again after the loss limit. Closing a position goes on as it did, but nothing is sent unasked.
+    pub fn spare(&mut self, r: Option<Route>) {
+        self.spared = r.filter(|_| self.route == Route::Tell).map(|r| if r == Route::Send { Route::Ask } else { r });
+    }
+
+    /// IBKR has an order of ours open that is not in the record.
+    pub fn stray(&mut self, key: &str, what: String) {
+        let ours = key.strip_prefix("NB-").and_then(|k| k.split_once('-')).is_some_and(|(run, n)| u32::from_str_radix(run, 16).is_ok() && n.parse::<u32>().is_ok());
+        if ours && self.strays.insert(key.into()) {
+            self.warn(format!("IBKR has an order from Northbook open that is not in its record: {what}. Look in TWS"), Until::Read);
+        }
+    }
+
     /// Say something the user should see at once.
     pub fn warn(&mut self, s: impl Into<String>, until: Until) {
         let s = s.into();
         if !self.alarms.iter().any(|a| a.0 == s) {
+            self.warned += 1;
             self.alarms.push((s, until));
         }
     }
@@ -653,6 +767,11 @@ impl Orders {
             Until::Priced => self.blind,
         });
         self.alarms = all;
+    }
+
+    /// An amount in the currency that IBKR reports the account's profit in.
+    pub fn cash(&self, v: f64) -> String {
+        fmt::money(v, self.money.as_deref().unwrap_or("USD"), 0)
     }
 
     /// Why nothing can be sent to the account now, or none.
@@ -735,7 +854,7 @@ impl Orders {
             return Some(format!("{} orders have gone out today, your daily limit", l.per_day));
         }
         match self.pnl {
-            Some(p) if p <= -l.loss => Some(format!("The paper account is down {} today, past your {} limit", fmt::usd(-p, 0), fmt::usd(l.loss, 0))),
+            Some(p) if p <= -l.loss => Some(format!("The paper account is down {} today, past your {} limit", self.cash(-p), self.cash(l.loss))),
             None => Some(UNCHECKED.into()),
             _ => None,
         }
@@ -780,7 +899,7 @@ impl Orders {
         }
         if s.shares == 0.0 {
             let k = self.add(s, 0.0, State::Skipped, None);
-            self.find(&k).unwrap().note = "There is no position to close".into();
+            self.set(&k, State::Skipped, "There is no position to close");
             return k;
         }
         // An option is weighed once it has a quote.
@@ -788,7 +907,7 @@ impl Orders {
             let c = round_trip(s.bid, s.ask, s.shares);
             if e < c {
                 let k = self.add(s, limit, State::Skipped, None);
-                self.find(&k).unwrap().note = format!("The forecast is {}¢ a share. Getting in and out costs {}¢", fmt::num(100.0 * e, 1), fmt::num(100.0 * c, 1));
+                self.set(&k, State::Skipped, format!("The forecast is {}¢ a share. Getting in and out costs {}¢", fmt::num(100.0 * e, 1), fmt::num(100.0 * c, 1)));
                 return k;
             }
         }
@@ -805,8 +924,8 @@ impl Orders {
 
     /// Note that a signal is to be traded with an option: a call to buy, a put to sell.
     fn wish(&mut self, key: &str, s: &Signal, option: bool) {
-        if let (true, Some(o)) = (option && s.shares != 0.0, self.find(key)) {
-            (o.buy, o.qty, o.wants) = (true, (s.shares.abs() / 100.0).round().max(1.0), Some(s.shares > 0.0));
+        if option && s.shares != 0.0 {
+            self.edit(key, |o| (o.buy, o.qty, o.wants) = (true, (s.shares.abs() / 100.0).round().max(1.0), Some(s.shares > 0.0)));
         }
     }
 
@@ -862,7 +981,7 @@ impl Orders {
 
     /// The user picks another route. Positions on their way out follow it from their next sale on.
     pub fn choose(&mut self, route: Route) {
-        (self.route, self.spared) = (route, None);
+        (self.route, self.spared, self.keep) = (route, None, None);
         self.exits.iter_mut().for_each(|e| e.route = route);
     }
 
@@ -1039,10 +1158,11 @@ impl Orders {
     pub fn age(&mut self, at: i64) {
         let late = |o: &Order| match o.state {
             State::Waiting if o.basket.is_none() && at - o.at > PATIENCE => Some((State::Expired, "Two minutes passed, so the price is out of date")),
+            State::Waiting if o.basket.is_some() && !o.current(at) => Some((State::Expired, "The day it was for has passed")),
             State::Pricing if at - o.at > PATIENCE => Some((State::Expired, "IBKR took too long to quote it")),
             // The broker thread numbers an order as it sends it, so one without a number has not left.
             State::Sending if o.id.is_none() && at - o.sent > if o.basket.is_some() { PATIENCE } else { ANSWER } => Some((State::Cancelled, SLOW)),
-            State::Held if day(o.sent) != day(at) => Some((State::Expired, "It was left unsent. TWS drops it when the day ends")),
+            State::Held if !o.current(at) => Some((State::Expired, LEFT)),
             _ => None,
         };
         for (k, (state, why)) in self.list.iter().filter_map(|o| Some((o.key.clone(), late(o)?))).collect::<Vec<_>>() {
@@ -1252,8 +1372,8 @@ impl Orders {
             News::Open => {
                 match was {
                     State::Working => {}
-                    State::Held => {
-                        // The user pressed Transmit in TWS.
+                    s if s == State::Held || s == State::Expired && note == LEFT => {
+                        // The user pressed Transmit in TWS, perhaps after the day it was made.
                         (q.sent, q.by_hand) = (now(), true);
                         let note = if q.unwanted { note } else { "Sent from TWS".into() };
                         self.set(key, State::Working, note);
@@ -1291,7 +1411,7 @@ impl Orders {
                 self.set(k, State::Expired, format!("It went to another paper account, {}. Look for it there", q.account));
             } else if !sure {
                 self.set(k, State::Unknown, if q.unwanted { q.note.as_str() } else { "IBKR doesn't list it yet. Northbook asks again in a few seconds" });
-            } else if q.current() {
+            } else if q.current(now()) {
                 self.finish(k, State::Cancelled, "It is no longer open at IBKR");
             } else {
                 self.finish(k, State::Expired, "It was for an earlier day. IBKR lists only today's fills, so check the account's history");
@@ -1301,7 +1421,7 @@ impl Orders {
 
     /// Whether IBKR has counted fills today that it has not reported.
     pub fn short(&self) -> bool {
-        self.list.iter().any(|o| o.said > o.filled + 1e-9 && o.current())
+        self.list.iter().any(|o| o.said > o.filled + 1e-9 && o.current(now()))
     }
 
     /// IBKR's list of everything the account holds, asked for at `asked`. It counts every fill but the latest.

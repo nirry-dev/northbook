@@ -257,7 +257,8 @@ def measure(d, best, limit, slopes, national=False, maker=True):
             ends = np.r_[np.arange(1799, len(t) - 1, 1800), len(t) - 1]
             part, w = lambda v: np.diff(np.r_[0.0, v[ends]]), np.diff(np.r_[-1, ends]) / len(t)
             net, shams = x["gate_net"], np.mean([x[f"pause{j}"] for j in range(1, 6)], 0)
-            for name, v in (("maker", net), ("maker_gross", net + x["gate_fees"]), ("tuned_pays", ticks.day(f, d, TUNED)["free_net"]),
+            tuned = ticks.day(f, d, TUNED)["free_net"]
+            for name, v in (("maker", net), ("maker_gross", net + x["gate_fees"]), ("tuned_pays", tuned), ("tuned", tuned - net),
                             ("pause_sham", net - np.where(np.isfinite(shams), shams, 0.0)), ("stress_rule", net - x["free_net"])):
                 add(name, ends, part(v), w)
             g = side("fills", f, d, 5)
@@ -338,6 +339,30 @@ def alone(a):
     return R
 
 
+def rule(a):
+    """The simple rule on one day, fund by fund and with SPY: what it saved, how long it took and how much that varied."""
+    d, limit = a
+    ticks.REPLAY = DESK
+    R, count = Sums(), {}
+    for f in (*FUNDS, "SPY"):
+        x = ticks.day(f, d)
+        for buy in (True, False):
+            s, v, w = lean(x, buy, limit)
+            R.add(f, d, s, v, 1.0)
+            c = count.setdefault(f, np.zeros(7))
+            c += (len(v), w.sum(), (w < 60).sum(), (v > 0).sum(), (v < 0).sum(), (v ** 2).sum(), np.median(x["ask"] - x["bid"]) * len(v))
+    return R, count
+
+
+def rules(days, limit, pool):
+    R, count = Sums(), {}
+    for r, c in pool.map(rule, [(d, limit) for d in days]):
+        R.join(r)
+        count = {f: count.get(f, 0) + v for f, v in c.items()}
+    row = lambda c: dict(orders=int(c[0]), seconds=c[1] / c[0], early=c[2] / c[0], better=c[3] / c[0], worse=c[4] / c[0], size=float(np.sqrt(c[5] / c[0])), spread=c[6] / c[0])
+    return dict(funds={f: strict(R, f) | row(c) for f, c in count.items()}, all=row(sum(count[f] for f in FUNDS)))
+
+
 def choose(days, pool):
     """The best single signal and the best limit for the simple rule, on the explored days only."""
     of = lambda names: {k: strict(functools.reduce(Sums.join, pool.map(alone, [(d, k) for d in days])), k)["mean"] for k in names}
@@ -375,7 +400,7 @@ def main():
             res, funds, count = score(days, pick["best"], pick["limit"], plan.EXPLORE if name == "iex" else plan.NASDAQ["explore"], pool, **(dict(national=True, maker=False) if name == "national" else {}))
             print("==", name)
             show(res, count)
-            out["recordings"][name] = dict(days=days, results=res, funds=funds, counts=count)
+            out["recordings"][name] = dict(days=days, results=res, funds=funds, counts=count, rule=rules(days, pick["limit"], pool))
     seen = [r["results"] for r in out["recordings"].values()]
     out["verdicts"] = {k: together([r[k]["verdict"] for r in seen if k in r]) for k in seen[0]}
     print(out["verdicts"])

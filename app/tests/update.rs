@@ -1,6 +1,7 @@
 //! The Update button's path: the lab's Python starts, its lines arrive, and the app can read the file it leaves.
 
-use northbook::daily::{Daily, lab, update};
+use northbook::daily::{Daily, lab, start, update};
+use std::process::Command;
 use std::time::Duration;
 
 #[test]
@@ -22,6 +23,22 @@ fn update_works_the_ideas_out_again() {
     assert!(!lines.is_empty() && written() > before, "{lines:?}");
     let d = Daily::load(Some(file)).expect("the app can't read the new file");
     println!("{} ideas for the open on {}, from prices up to {}. The lab said: {}", d.ideas.len(), d.trade_on, d.asof, lines.join(" / "));
+}
+
+/// The Python of a virtual environment only starts another one, and that has to end too.
+#[test]
+#[ignore = "needs the lab's Python"]
+fn an_update_ends_with_the_window() {
+    let f = std::env::temp_dir().join(format!("northbook-test-update-{}", std::process::id()));
+    let code = "import sys, time\nprint('Größe → 3¢', flush=True)\nfor _ in range(600):\n    open(sys.argv[1], 'w').write(str(time.time()))\n    time.sleep(0.05)";
+    let run = start(Command::new(lab().unwrap().join(".venv/Scripts/python.exe")).args(["-c", code]).arg(&f), || {});
+    assert_eq!(run.recv_timeout(Duration::from_secs(20)), Ok(Ok("Größe → 3¢".into())));
+    let beat = || { std::thread::sleep(Duration::from_millis(400)); std::fs::read_to_string(&f).unwrap() };
+    assert_ne!(beat(), beat());
+    drop(run);
+    beat();
+    assert_eq!(beat(), beat(), "it went on after the window had closed");
+    let _ = std::fs::remove_file(&f);
 }
 
 #[test]

@@ -90,6 +90,9 @@ def app(a):
     hub, w = Hub(a), web.Application()
 
     async def ws(req):
+        # Any page open in the browser can reach this address, but only this server's own page may listen in.
+        if req.host.split(":")[0] not in ("127.0.0.1", "localhost") or req.headers.get("Origin", f"http://{req.host}") != f"http://{req.host}":
+            raise web.HTTPForbidden()
         s = web.WebSocketResponse(heartbeat=20)
         await s.prepare(req)
         hub.clients.add(s)

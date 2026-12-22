@@ -8,7 +8,7 @@ beside the app's settings. Held-back years are exported only for ideas that pass
 import json
 import numpy as np
 from concurrent.futures import ProcessPoolExecutor
-from ..lab import daily
+from ..lab import daily, registry
 from ..lab.prices import ROOT
 from ..market import sim
 from ..models import kyle
@@ -57,7 +57,7 @@ def main():
         k = ids.index(r["id"])
         n = len(dates) if r["passed"] else split
         raw += [c["gross"][k][:n].astype("<f8"), c["cost"][k][:n].astype("<f8")]
-        ideas.append(dict(id=r["id"], family=r["family"], name=short(r["id"]), claim=r["claim"].replace("over 1 days", "over 1 day").replace("garch", "GARCH"), model=r["model"], days=n,
+        ideas.append(dict(id=r["id"], family=registry.plain(r["family"]), name=short(r["id"]), claim=registry.plain(r["claim"]), model=registry.plain(r["model"]), days=n,
                           official=dict(**{q: r[q] for q in ("sharpe", "beats_luck", "double_cost", "regimes", "cost_year", "verdict")}, vault=r.get("vault") if r["passed"] else None)))
     out = ROOT / "app" / "assets"
     out.mkdir(parents=True, exist_ok=True)

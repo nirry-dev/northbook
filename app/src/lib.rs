@@ -14,3 +14,4 @@ pub mod rules;
 pub mod sim;
 pub mod tape;
 pub mod ui;
+pub mod win;

@@ -25,10 +25,10 @@ pub const SPREADS: [(&str, f64, f64); 31] = [
 pub const REST: f64 = 0.14;
 
 /// Bid-ask spread a practice order pays on an option worth `price`, dollars a share; `inside` is in the money.
-/// For SPY it covers the worst of the twelve choices on a real day in 2024 (northbook/real/options.py).
+/// For SPY it covers every contract offered here on two real days in 2024 (northbook/real/again.py).
 pub fn spread(symbol: &str, price: f64, inside: bool) -> f64 {
     if symbol == "SPY" {
-        return ((if inside { 0.03 } else { 0.01 }) * price).max(0.01);
+        return ((if inside { 0.045 } else { 0.0125 }) * price).max(0.01);
     }
     let (share, least) = SPREADS.iter().find(|s| s.0 == symbol).map_or((REST, 0.02), |s| (s.1, s.2));
     (share * price).max(least)

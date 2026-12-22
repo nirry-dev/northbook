@@ -56,8 +56,8 @@ def newey_west(x, y, lags=None):
         G = u[j:].T @ u[:-j]
         M += (1 - j / (L + 1)) * (G + G.T)
     V = XtX @ M @ XtX
-    tot = float(((y - y.mean()) ** 2).sum()) or 1e-300
-    return float(b[1]), math.sqrt(max(V[1, 1], 0)), float(b[0]), 1 - float((e ** 2).sum()) / tot
+    tot = float(((y - y.mean()) ** 2).sum())                  # where nothing moved there is nothing to explain
+    return float(b[1]), math.sqrt(max(V[1, 1], 0)), float(b[0]), 1 - float((e ** 2).sum()) / tot if tot > 1e-12 else 0.0
 
 
 def estimate(signed_volume, dp):

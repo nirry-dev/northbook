@@ -4,6 +4,8 @@ A quant research lab: ten market models, an order-book simulator, an Interactive
 
 **Result.** 31 daily trading ideas were tested on 22 US-listed funds, 2009 to 2026, after IBKR Canada costs. None survived. One beat the luck bar in the research years (to 2021) and failed in the held-back years (2022 on). An independent audit then showed that its research result was mostly market exposure the hedge had missed.
 
+**On real data.** 54 claims were tested by strict rules on real quotes, older prices, options and live crypto prices: 9 hold, 9 are false and 36 are not settled. Nothing was shown to make money. [All results](runs/real/README.md)
+
 This is a research tool, not investment advice.
 
 ![The desk: a simulated market, the ten models and the market maker's controls](app/assets/screenshot.png)
@@ -20,13 +22,13 @@ This is a research tool, not investment advice.
 
 | Page | What you can do |
 |---|---|
-| Desk | Run, speed up or shock a simulated market, trade in it, change the market maker and compare it with the defaults, open any of the ten models, connect IBKR prices |
+| Desk | Run, speed up or shock a simulated market, trade in it, change the market maker and compare it with the defaults, open any of the ten models, replay a recorded day, connect IBKR prices |
 | Ideas | Change the pass marks and see which of the 31 verdicts hold. Changing costs, hedge and years too takes [one extra step](#daily-returns-for-the-ideas-page) |
 | Execution | Plan the sale of a large position and test it on up to 1,000 simulated days |
-| Costs | Price a trade at IBKR Canada and see which checks would stop an order |
+| Costs | Price a trade at IBKR Canada and see which checks would stop an order, the app's and your own limits |
 | Alerts | Set limits that tell you, stop the market maker, pause the market or place a trade |
 | Orders | Decide what happens when a signal fires, answer waiting orders, set your limits, trade the lab's daily ideas on paper |
-| Real data | See which of the lab's claims held up on real quotes, older prices, live crypto and scraped data |
+| Real data | See which claims held on real quotes, older prices, options and scraped data, which are false and which are not settled |
 
 Keys: Space plays and pauses, B and S buy and sell, Esc closes a model, Ctrl+1 to Ctrl+7 switch pages.
 
@@ -35,13 +37,13 @@ It connects to IBKR **paper accounts only**, for prices and for orders. Held-bac
 ```powershell
 cd app
 cargo build --release
-powershell -ExecutionPolicy Bypass -File install.ps1      # installs for this user; remove it in Settings > Apps
-cargo test                                                # parity with the Python lab, then every control
-cargo test --test feed -- --ignored                       # IBKR prices from the stand-in gateway, about 35 s
-cargo test --test orders -- --ignored                     # shares and options ordered from the stand-in gateway, about a minute
-$env:SEED = 7; cargo test --test orders random -- --ignored    # one of those again: random signals and trouble, any number
-cargo test --test shots -- --ignored                      # pictures of every page, in target\shots
-target\release\northbook.exe 2082                         # replay one simulated day by number
+powershell -ExecutionPolicy Bypass -File install.ps1                   # installs for this user; remove it in Settings > Apps
+cargo test                                                             # parity with the Python lab, then every control
+cargo test --test feed -- --ignored                                    # IBKR prices from the stand-in gateway, about 35 s
+cargo test --test orders -- --ignored --test-threads 28                # shares and options ordered from the stand-in gateway, about a minute
+$env:SEED = 7; cargo test --test orders random -- --ignored            # one of those again: random signals and trouble, any number
+cargo test --test shots -- --ignored                                   # pictures of every page, in target\shots
+target\release\northbook.exe 2082                                      # replay one simulated day by number
 ```
 
 ### From a signal to an order
@@ -56,18 +58,21 @@ A signal is an alert set to buy, sell, trade the 30-second forecast or close a p
 | Leave it in TWS | The order appears in TWS unsent, and you press Transmit there |
 | Send it at once | The order goes to the paper account when it passes every check. This turns itself off each time the app starts |
 
-- **Shares or options.** With "Calls and puts" a buy signal buys a call and a sell signal buys a put, at the expiry and strike you choose. Options are never sold short, so the most a position can lose is what was paid. Practice uses model prices, since no free source quotes options live. It charges a fifth more movement than it expects, about what S&P 500 options have cost, and the spreads that 32 stocks and funds had in early 2024 (AAPL's are from October 2026, when they were wider).
-- **Better timing.** A buy or sell of shares can wait up to a minute until the 30-second forecast says the price is about to move against it. On two recorded days at the best US prices that saved 0.15¢ a share, averaged over 17 funds. On SPY and IWM it saved nothing that can be measured.
+- **Shares or options.** With "Calls and puts" a buy signal buys a call and a sell signal buys a put, at the expiry and strike you choose. Options are never sold short, so the most a position can lose is what was paid. On real quotes, getting in and out typically cost 3.5 to 4.5 times as much as with shares. Practice uses model prices, since no free source quotes options live. It charges a fifth more movement than it expects, about what S&P 500 options have cost, and the spreads that 32 stocks and funds had in early 2024 (AAPL's are from October 2026, when they were wider).
+- **Better timing.** A buy or sell of shares can wait up to a minute: a buy until 70% of the shares at the best prices are bids, a sell until 70% are offers. On ten recorded days that saved 0.15 to 0.19¢ a share, averaged over 17 funds, for a wait of about 20 seconds. One order in four did better and one in seven worse. On SPY and IWM it saved nothing that can be measured. Closing a position never waits.
 - **Your limits** cover the size of one order and one position, orders a day and the day's loss in the account's base currency. They are checked before anything is sent. Orders that reduce a position skip those limits. Past the day's loss, open orders are cancelled and signals are only written down, but alerts can still close a position by the route you had.
 - **Alerts that trade** watch the price and your own profit from the first live quote. Where signals go to the paper account, that is the account's profit today. Alerts that use the models wait until these have seen half an hour of prices. One that closes a position waits while the market is closed or the account can't be reached, then fires if the first price after that is still past your limit. Each fires once, and again only after a minute back inside its limit, so when the closing bell cuts a sale short, Northbook tells you what is still held and leaves the rest to you. No position is opened on a price older than 30 seconds.
-- **Every order is a limit order for the day**, written to `orders.jsonl` before it is sent. One that hasn't filled is cancelled after a minute, unless you sent it from TWS yourself. After a lost connection the app asks IBKR what happened and never sends anything twice. If IBKR stops serving prices after an outage, the app asks for them again. A stop that can't reach IBKR says so, and goes out again once it can.
+- **An alert that trades or watches the price belongs to one stock**, the one whose prices were on when you set it. It waits while other prices are on.
+- **Every order is a limit order for the day**, written to `orders.jsonl` before it is sent. One that hasn't filled is cancelled after a minute, unless you sent it from TWS yourself. After a lost connection the app asks IBKR what happened and never sends anything twice. A stop that can't reach IBKR says so, and goes out again once it can.
+- **When the connection drops**, as it does every night when TWS or IB Gateway restarts, the app says so and connects again by itself: after ten seconds, then at least once a minute until you choose something else. If IBKR stops serving prices after an outage, it asks for them again. After more than five minutes without prices the models start afresh.
+- **Alerts only work while Northbook is open.** It asks before it closes on an alert that trades or an open order, and it keeps the computer awake while an alert watches the open market.
 - **Daily ideas** can also be saved as a basket file and imported in TWS by hand, which works for any account.
 
 Paper fills are IBKR's simulation. They don't show the queue, or what your own order does to the price.
 
 [Other APIs that take orders](docs/trading-apis.md) from someone in Canada, with sources.
 
-Settings are kept in `%LOCALAPPDATA%\Northbook`.
+Settings are kept in `%LOCALAPPDATA%\Northbook`. If the app ever stops by itself, it says so at the next start, and what happened is in `crash.old.txt` there.
 
 ### Daily returns for the Ideas page
 
@@ -130,7 +135,9 @@ To try the connection without an account, start the stand-in gateway, then the s
 
 ## Real data
 
-Everything above runs on a simulated market or on daily prices. `northbook/real` tests the same claims on real quotes from two exchanges and at the best prices in the country, on the options of 32 stocks and funds, on prices from 1929 to 2005, on live crypto prices and on data scraped from the web. Each claim, its measure and its pass mark were committed in [plan.py](northbook/real/plan.py) before the test data was opened. **[Results](runs/real/README.md)**
+Everything above runs on a simulated market or on daily prices. `northbook/real` tests the same claims on real quotes from two exchanges and at the best prices in the country, on the options of 32 stocks and funds, on prices from 1929 to 2005, on live crypto prices and on data scraped from the web. **[Results](runs/real/README.md)**
+
+Each claim, its measure and its pass mark were committed in [plan.py](northbook/real/plan.py) before it was scored. The first plan passed a claim at one chance in twenty of luck, which is too easy for so many claims. The second one asks for less than one in a thousand, in every recording a claim is tested in, and that is the one the app and the results page go by.
 
 ```powershell
 .venv\Scripts\python.exe -m northbook.collect.iex                  # every IEX quote and trade of the last five days, about 10 GB a day to read
@@ -141,13 +148,16 @@ Everything above runs on a simulated market or on daily prices. `northbook/real`
 .venv\Scripts\python.exe -m northbook.collect.orats                # quotes for the options of 32 stocks and funds
 .venv\Scripts\python.exe -m northbook.collect.public               # Fed, Bank of Canada, CFTC and Wikipedia
 .venv\Scripts\python.exe -m northbook.collect.kraken --hours 1     # live crypto order books
-.venv\Scripts\python.exe -m northbook.real.ticks --explore         # score the models; northbook/real/ticks.py says how to replay the days first
+.venv\Scripts\python.exe -m northbook.real.ticks --explore         # the first plan: score the models; northbook/real/ticks.py says how to replay the days first
 .venv\Scripts\python.exe -m northbook.real.options                 # what SPY options cost against what the app assumed
 .venv\Scripts\python.exe -m northbook.real.stock_options           # the same for 31 other stocks and funds
 .venv\Scripts\python.exe -m northbook.real.old                     # daily ideas on 1929 to 2005
 .venv\Scripts\python.exe -m northbook.real.other                   # scraped signals
 .venv\Scripts\python.exe -m northbook.real.live --hours 1          # paper trade crypto, then --score
 .venv\Scripts\python.exe -m northbook.real.forward                 # write down what each daily idea wants before the open, then --score
+.venv\Scripts\python.exe -m northbook.real.desk --replay           # the second plan: run the recorded days through the app's models, then without --replay to score them
+.venv\Scripts\python.exe -m northbook.real.again                   # the second plan for daily ideas, options and crypto
+.venv\Scripts\python.exe -m northbook.real.report                  # write the results page and what the app says about real data
 ```
 
 | Source | What is free | May it be passed on? |
@@ -196,8 +206,9 @@ The data that may be passed on is on the [research branch](https://github.com/ni
 - **The market hedge flatters.** It is a trailing one-year beta, so it lags after crashes, and it is free. Use a hedge known at the open and charge for it before trusting any gated S&P idea.
 - **Costs left out:** US dividend withholding, other taxes, currency moves, broker financing spread, and overnight financing for N1 and N3.
 - **Assumed, not sourced:** a venue fee of $0.003 a share, no maker rebates, half-spreads of 1 to 4 basis points at the open, 1% a year to borrow.
-- **The desk's market is simulated** unless you replay a recorded day or connect IBKR. On recorded days trading the forecast lost money at every source, and so did the market maker. Seven hours of paper trades on live crypto prices lost money too, even before fees.
-- **The forecast failed its test at the best national prices.** A few trades reported far from the market upset it. The app now leaves such trades out, which helps on the same two days but hasn't been tested on new ones.
+- **The desk's market is simulated** unless you replay a recorded day or connect IBKR. On recorded days the market maker lost money at every source, before fees too. The forecast was larger than the cost of trading only 25 times, for 17 funds over 10 days. That is too seldom to tell whether trading it pays. Two sessions of paper trades on live crypto prices, 10,810 trades in nine hours, lost money before fees too.
+- **What holds is small and rests on few days.** Waiting for a better moment saves 15 to 19 cents on 100 shares, measured on ten days and on funds whose spread is a cent or two. It leaves out what your own order does to the price, which no recording can show.
+- **The forecast was changed after its first tests.** It leaves out trades reported far from the market because of what happened on two national days, so those days can't confirm it. It also uses the balance of the book alone whenever that has done better, a choice made on five other days. On two older days that nobody had opened, it explained 6.4% of the moves.
 - IBKR stamps ticks to the second, so arrival time on this computer is used. Prints on one side within a millisecond count as one order. If ticks arrive in batches of 20 ms, the Hawkes decay reads about 10% too slow; at 100 ms, about 40%.
 
 ## The audit

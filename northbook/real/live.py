@@ -1,8 +1,8 @@
 """Paper trade the two crypto forecasts on live prices, and score them. Nothing here can place an order.
 
   python -m northbook.real.live --hours 7         trade on paper; every order is written down before it fills
-  python -m northbook.real.live --score           score everything recorded since the paper trader started
-  --session 2 with either is the second plan's recording, by its stricter rule
+  python -m northbook.real.live --score           score the first session
+  --session 2 records the second one, which northbook.real.again scores together with the first
 """
 import argparse
 import asyncio
@@ -95,17 +95,26 @@ def live(hours, journal=JOURNAL, name=plan.digest()):
     print(dict(n))
 
 
-def score():
-    log = [json.loads(l) for l in JOURNAL.read_text().splitlines()]
-    start = next(x["t"] for x in log if x["does"] == "start")
+def session(n):
+    """The journal of one of the two sessions, when it began and ended, and the recordings of those hours."""
+    log = [json.loads(l) for l in (JOURNAL, SECOND)[n - 1].read_text().splitlines()]
+    start, stop = next(x["t"] for x in log if x["does"] == "start"), log[-1]["t"]
+    assert log[-1]["does"] == "stop", "still running"
+    hour = lambda t: time.strftime("%Y%m%d_%H", time.gmtime(t))
+    return log, start, stop, [f for f in sorted(crypto.TAPES.glob("*.gz")) if hour(start - 7200) <= f.name[:11] <= hour(stop)]
+
+
+def score(n=1, bound=bound):
+    """One session. `bound` turns (day, second, value, weight) rows into a mean and its range."""
+    log, start, stop, files = session(n)
     again = []
     tr = Trader(again.append)
-    for f in sorted(crypto.TAPES.glob("*.gz")):
+    for f in files:
         for t, m in crypto.lines(f):                                    # from the first book Kraken sent, which later messages only change
             tr.market.feed(t, m)
-    seen = [(t, x) for t, x in tr.seen if t >= start]
+    seen = [(t, x) for t, x in tr.seen if start <= t <= stop]
     T = np.array([t for t, _ in seen])
-    res = dict(plan=plan.digest(), first=int(T[0]), last=int(T[-1]), hours=round(len(T) / 3600, 2), families={})
+    res = dict(first=int(T[0]), last=int(T[-1]), hours=round(len(T) / 3600, 2), families={})
     for fam in ("pressure", "catch_up"):
         rows, per, h = [], {}, RULES[fam]["seconds"]
         for p in RULES[fam]["slopes"]:
@@ -121,10 +130,7 @@ def score():
             v = [x["result"] for x in done if x["pair"] == p]
             per[p].update(trades=len(v), mean=float(np.mean(v)) if v else None)
         t = lambda fee: bound([(0, x["t"] - T[0], x["result"] - 2 * fee, 1.0) for x in done])
-        r = dict(skill=bound(rows), before_fees=t(0.0), after_fees=t(RULES["fee"]), trades=len(done), pairs=per)
-        r["passes"] = dict(skill=r["skill"]["low"] > 0, **{k: bool(len(done) >= 30 and r[k]["low"] > 0) for k in ("before_fees", "after_fees")})
-        res["families"][fam] = r
-        print(fam, json.dumps(r, indent=1))
+        res["families"][fam] = dict(skill=bound(rows), before_fees=t(0.0), after_fees=t(RULES["fee"]), trades=len(done), pairs=per)
     # Does replaying the recording give the orders the live run wrote down? The two connections see messages at slightly different moments.
     key = lambda x: (x["pair"], x["buy"], x["t"])
     mine = {key(x) for x in log if x["does"] == "order" and x["t"] <= T[-1]}
@@ -132,6 +138,15 @@ def score():
     near = sum(any((p, b, t + d) in his for d in (-1, 0, 1)) for p, b, t in mine)
     res["replay_agrees"] = near / max(1, len(mine))
     print(f"{len(mine)} live orders, {near} also made when the recording is replayed")
+    return res
+
+
+def first():
+    """The first session by the first plan's pass marks."""
+    res = dict(plan=plan.digest()) | score()
+    for fam, r in res["families"].items():
+        r["passes"] = dict(skill=r["skill"]["low"] > 0, **{k: bool(r["trades"] >= 30 and r[k]["low"] > 0) for k in ("before_fees", "after_fees")})
+        print(fam, json.dumps(r, indent=1))
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "crypto.json").write_text(json.dumps(res, indent=1))
 
@@ -143,6 +158,6 @@ if __name__ == "__main__":
     a.add_argument("--session", type=int, default=1)
     a = a.parse_args()
     if a.score:
-        score()
+        first()
     else:
         live(a.hours, *((SECOND, plan.digest2()) if a.session == 2 else ()))

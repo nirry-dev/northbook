@@ -34,8 +34,13 @@ def next_session(day):
     return next(d for d in pd.bdate_range(day + pd.Timedelta(days=1), periods=8) if d not in shut)
 
 
+def signed(v):
+    """Two digits, with a real minus sign, and none before a zero."""
+    return f"{round(float(v), 2) + 0:.2f}".replace("-", "−")
+
+
 def verdict(t):
-    s = f"Research-year Sharpe {t['sharpe']:.2f}"
+    s = f"Research-year Sharpe {signed(t['sharpe'])}"
     if t["beats_luck"] >= registry.GATES["luck"]:
         return f"Failed. It beat luck in the research years, then failed in the years held back. {s}."
     return f"Failed. {s}, which luck alone matches or beats in {1 - t['beats_luck']:.0%} of simulated markets." if t["beats_luck"] > 0.005 else f"Failed. {s}, worse than luck."
@@ -57,8 +62,9 @@ def build(d=None):
         x = W[i][-1]
         v = verdict(known[i])
         if i in old:
-            v += f" On prices from 1929 to 2005 it {'passed' if old[i]['passes'] else 'failed too'}, with a Sharpe of {old[i]['sharpe']:.2f}.".replace("of -", "of −")
-        ideas.append(dict(id=i, family=fam, claim=claim, verdict=v, weights={s: round(float(v), 6) for s, v in zip(u, x) if abs(v) > 1e-9}))
+            s = f"with a Sharpe of {signed(old[i]['sharpe'])}"
+            v += f" On prices from 1929 to 2005 it passed, {s}, but only if a trade cost 0.03%, far less than it did for most of those years." if old[i]["passes"] else f" On prices from 1929 to 2005 it failed too, {s}."
+        ideas.append(dict(id=i, family=registry.plain(fam), claim=registry.plain(claim), verdict=v, weights={s: round(float(v), 6) for s, v in zip(u, x) if abs(v) > 1e-9}))
     last = c.index[-1]
     return dict(asof=f"{last:%Y-%m-%d}", trade_on=f"{next_session(last):%Y-%m-%d}", close={s: round(float(v), 4) for s, v in c[u].iloc[-1].items()}, ideas=ideas)
 

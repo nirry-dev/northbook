@@ -120,7 +120,8 @@ class Engine:
         self.var = None                       # variance forecast for the current 30 s bar, ticks^2
         self.state = None
         self.k = 1.5
-        self.w = np.zeros(4)
+        self.w, self.fits = np.zeros(4), np.zeros((2, 4))
+        self.said, self.miss, self.moves, self.clip = deque(), np.zeros(3), 0.0, 0.0
         self.fit = {}
         self.edge = bayes.prior_for(1.0, 50)
         self.raw = bayes.prior_for(1.0, 50)
@@ -217,7 +218,7 @@ class Engine:
                 self.state = self.hmm.step(self.state, v)
         if n >= 1800:
             self._refit(t)
-        alpha = float(np.dot(self.w, f))
+        alpha = self._fuse(mid, f)
         S["alpha"].append(alpha)
         if self.garch and self.hmm:
             self._policy(t, mid, alpha)
@@ -246,12 +247,13 @@ class Engine:
                 self.x, self.p = float(self.S["mid"][-1]), self.level.r
             self._say(t, "Kalman", f"gain {self.level.steady_gain:.2f}, noise {math.sqrt(self.level.r):.2f} ticks")
         if first or t % 120 == 40:
-            T0 = t - 1500
+            # In a busy stock the trades that are kept don't reach back that far.
+            T0 = max(t - 1500, self.trades[0][0]) if len(self.trades) == self.trades.maxlen else t - 1500
             z = [(a - T0, m) for a, m in self.trades if a > T0]
             if len(z) > 50:
                 tt, mm = np.array([a for a, _ in z]), np.array([m for _, m in z])
                 old = self.hawkes
-                self.hawkes = self._timed("Hawkes", lambda: hawkes.fit(tt, mm, 1500, 2, start=old))
+                self.hawkes = self._timed("Hawkes", lambda: hawkes.fit(tt, mm, t - T0, 2, start=old))
                 R = np.zeros(2)
                 for a, m in z:
                     R[m] += math.exp(-self.hawkes.beta * (t - T0 - a))
@@ -281,23 +283,39 @@ class Engine:
             self.kyle = dict(lam=l, se=se, r2=r2, x=v[-120:], y=dp[-120:], su=float(v.std()))
             d = np.array([1.0, 1.5, 2.0, 2.5, 3.0])
             mv = np.abs(np.diff(m))
-            self.k = float(np.clip(-np.polyfit(d, np.log([(mv >= q - .5).mean() + 1e-5 for q in d]), 1)[0], 0.4, 4))
+            # Where the price hardly ever moves, a quote away from the best price is hardly ever reached.
+            self.k = float(np.clip(-np.polyfit(d, np.log([(mv >= q - .5).mean() + 1e-5 for q in d]), 1)[0], 0.4, 4)) if (mv >= .5).sum() >= 10 else 4.0
         if first or t % 120 == 80:
             self._ridge(t)
 
     def _ridge(self, t):
-        """Fused forecast of the mid move over the next H seconds. The last H seconds have no label yet, so are left out."""
+        """Two forecasts of the mid move over the next H seconds: from all four signals, and from the balance of the book alone.
+        The last H seconds have no label yet, so are left out."""
         F, m = self._tail("f", 3600), self._tail("mid", 3600)
         if len(F) < 900:
             return
         X, y = F[:-H], m[H:] - m[:-H]
-        c = len(X) * 3 // 4
-        A = X[: c - H]
-        w0 = np.linalg.solve(A.T @ A + 50 * np.eye(4), A.T @ y[: c - H])
-        e = y[c:] - X[c:] @ w0
-        self.fit["r2"] = 1 - float(e @ e) / max(1e-9, float(y[c:] @ y[c:]))
-        self.w = self._timed("Fusion", lambda: np.linalg.solve(X.T @ X + 50 * np.eye(4), X.T @ y))
-        self._say(t, "Fusion", f"out-of-sample R2 {100 * self.fit['r2']:.1f}% on the last {len(X) - c} s")
+        # One jump can outweigh an hour of ordinary moves, so the largest 1% count as the move just below them.
+        self.clip = float(np.sort(np.abs(y))[int(.99 * (len(y) - 1))])
+        y, b = np.clip(y, -self.clip, self.clip), X[:, 3]
+        self.fits = self._timed("Fusion", lambda: np.array([np.linalg.solve(X.T @ X + 50 * np.eye(4), X.T @ y), [0, 0, 0, b @ y / (b @ b + 50)]]))
+        self._say(t, "Fusion", f"{'all four signals' if self.miss[0] < self.miss[1] else 'the balance of the book alone'}, {100 * self.fit.get('r2', 0):.1f}% of the moves explained so far")
+
+    def _fuse(self, mid, f):
+        """The forecast from whichever fit has been closer so far. On recorded days the balance of the book alone did best, as the
+        other signals added more noise than they told. In the simulated market all four did."""
+        if not self.said and not self.fits.any():
+            return 0.0
+        if len(self.said) == H:
+            y = min(max(mid - self.S["mid"][-1 - H], -self.clip), self.clip)
+            self.miss += (y - self.said.popleft()) ** 2
+            self.moves += y * y
+            self.fit["r2"] = 1 - float(self.miss[2]) / max(self.moves, 1e-9)
+        k = int(self.miss[0] >= self.miss[1])
+        self.w = self.fits[k]
+        a = self.fits @ f
+        self.said.append(np.array([a[0], a[1], a[k]]))
+        return float(a[k])
 
     # --- decisions ------------------------------------------------------------
     def _policy(self, t, mid, alpha):

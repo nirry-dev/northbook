@@ -36,6 +36,22 @@ pub fn usd(v: f64, dp: usize) -> String {
     }
 }
 
+/// A price given in cents, in dollars. Under a dollar, cents are too coarse.
+pub fn price(cents: f64, dp: usize) -> String {
+    usd(cents / 100.0, if cents.abs() < 100.0 { 4 } else { dp })
+}
+
+/// An amount in an account's own currency: "−$12.34", "−C$12.34", "−12.34 EUR".
+pub fn money(v: f64, currency: &str, dp: usize) -> String {
+    let s = num(v, dp);
+    let (sign, s) = s.strip_prefix('−').map_or(("", s.as_str()), |r| ("−", r));
+    match currency {
+        "USD" => format!("{sign}${s}"),
+        "CAD" => format!("{sign}C${s}"),
+        c => format!("{sign}{s} {c}"),
+    }
+}
+
 pub fn pct(v: f64, dp: usize) -> String {
     format!("{}%", num(100.0 * v, dp))
 }

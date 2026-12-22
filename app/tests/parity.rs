@@ -114,10 +114,13 @@ fn engine_matches() {
                         chk(t, "garch ab", vec![g.alpha, g.beta], fs(&s["garch"])[1..3].to_vec(), 0.02, 0.0);
                         chk(t, "hmm mu", m.mu.to_vec(), fs(&s["hmm"])[..3].to_vec(), 0.02, 0.0);
                         chk(t, "state", e.state.to_vec(), w("state"), 0.01, 0.0);
-                        chk(t, "w", e.w.to_vec(), w("w"), 0.02, 0.02);
-                        chk(t, "r2", vec![e.fr2], w("r2"), 0.002, 0.0);
+                        chk(t, "w", e.w[e.fit()].to_vec(), w("w"), 0.02, 0.02);
+                        chk(t, "r2", vec![e.explained()], w("r2"), 0.002, 0.0);
                         chk(t, "es", vec![e.tail.as_ref().unwrap().es], w("es"), 5.0 * f(&s["es_se"]), 0.02);
-                        chk(t, "quotes", vec![e.quotes.r, e.quotes.half, e.quotes.alpha], [0, 3, 4].map(|i| fs(&s["quotes"])[i]).to_vec(), 0.06, 0.0);
+                        // Both makers' limits come from random paths, so their positions can differ a little. Their prices are compared as if they held nothing.
+                        let flat = |r: f64, q: f64, var: f64| r + q / 3.0 * 0.01 * var / 30.0 * 600.0;
+                        let (q, held) = (fs(&s["quotes"]), fs(&s["maker"])[0]);
+                        chk(t, "quotes", vec![flat(e.quotes.r, e.mine.q, e.var), e.quotes.half, e.quotes.alpha], vec![flat(q[0], held, f(&s["var"])), q[3], q[4]], 0.06, 0.0);
                         chk(t, "sale", { let a = e.sale.as_ref().unwrap(); vec![a.x, a.sold, a.plan.cost, a.plan.sd] }, [0, 1, 3, 4].map(|i| fs(&s["sale"])[i]).to_vec(), 1e-6, 0.02);
                         if show {
                             println!("seed {} t {t} maker q {} fills {} net {:.1} | py {:?} | cap {:.2} py {:.2}", run["seed"], e.mine.q, e.mine.fills.len(), e.mine.net(e.mid()), fs(&s["maker"]), e.cap, f(&s["cap"]));
@@ -265,4 +268,30 @@ fn execution_study_matches() {
             assert!((a.mean - b.mean).abs() < 0.02 * b.mean.abs() + 1.0 && (a.sd / b.sd - 1.0).abs() < 0.01 && (a.worst / b.es - 1.0).abs() < 0.01);
         }
     }
+}
+
+/// Orders to expect in the next seconds, against the same rates followed in small steps.
+#[test]
+fn hawkes_expects_what_small_steps_give() {
+    use northbook::models::Hawkes;
+    for (al, beta) in [([[0.5, 0.2], [0.1, 0.4]], 1.0), ([[0.0, 0.0], [0.0, 0.0]], 3.0), ([[0.9, 0.3], [0.3, 0.9]], 1.2), ([[0.3, 0.0], [0.0, 0.3]], 0.3), ([[2.0, 1.0], [0.5, 3.0]], 20.0)] {
+        let h = Hawkes { mu: [0.2, 0.1], al, beta, nll: 0.0 };
+        for t in [0.5, 1.0, 10.0] {
+            let (mut l, mut n) = ([2.0, 0.3], [0.0; 2]);
+            let dt = t / 200_000.0;
+            for _ in 0..200_000 {
+                let k: [f64; 2] = std::array::from_fn(|i| beta * (h.mu[i] - l[i]) + al[i][0] * l[0] + al[i][1] * l[1]);
+                for i in 0..2 {
+                    n[i] += dt * (l[i] + 0.5 * dt * k[i]);
+                    l[i] += dt * k[i];
+                }
+            }
+            let e = h.expected([2.0, 0.3], t);
+            assert!((0..2).all(|i| (e[i] - n[i]).abs() < 1e-3 * n[i].max(1.0)), "{al:?} {beta} {t}: {e:?} {n:?}");
+        }
+    }
+    // A rate that fades within a thousandth of a second must not blow up.
+    let h = Hawkes { mu: [0.02, 0.02], al: [[1000.0, 0.0], [10.0, 3000.0]], beta: 22026.0, nll: 0.0 };
+    let e = h.expected([0.02, 0.02], 1.0);
+    assert!(e.iter().all(|v| (0.02..0.05).contains(v)), "{e:?}");
 }

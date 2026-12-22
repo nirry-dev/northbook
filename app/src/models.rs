@@ -304,6 +304,24 @@ impl Hawkes {
     }
 
     /// Trades set off directly by each trade: the spectral radius of a/b.
+    /// Orders to expect in the next `t` seconds when the rates now are `l`: each order raises the rates, and they fade back.
+    pub fn expected(&self, l: [f64; 2], t: f64) -> [f64; 2] {
+        let [[a, b], [c, d]] = self.al;
+        // The mean rates follow l' = beta (mu - l) + al l. Its matrix has two real eigenvalues, as no entry of `al` is negative.
+        let (mid, gap) = (0.5 * (a + d), (0.25 * (a - d) * (a - d) + b * c).sqrt());
+        let f = |z: f64| -> (f64, f64) {
+            let m = z - self.beta;
+            let g = if (m * t).abs() < 1e-6 { t } else { (m * t).exp_m1() / m };
+            (g, if (m * t).abs() < 1e-3 { t * t * (0.5 + m * t / 6.0) } else { (g - t) / m })
+        };
+        let ((g1, k1), (g2, k2)) = (f(mid + gap), f(mid - gap));
+        // f(al) = (f1 + f2) / 2 + (f1 - f2) / (2 gap) (al - mid)
+        let on = |h: f64, s: f64, v: [f64; 2]| [h * v[0] + s * ((a - mid) * v[0] + b * v[1]), h * v[1] + s * (c * v[0] + (d - mid) * v[1])];
+        let by = |x: f64, y: f64| if gap > 1e-12 { (x - y) / (2.0 * gap) } else { 0.0 };
+        let (x, y) = (on(0.5 * (g1 + g2), by(g1, g2), l), on(0.5 * (k1 + k2), by(k1, k2), self.mu.map(|m| self.beta * m)));
+        [x[0] + y[0], x[1] + y[1]]
+    }
+
     pub fn branching(&self) -> f64 {
         let [[a, b], [c, d]] = self.al.map(|r| r.map(|v| v / self.beta));
         let (t, q) = (a + d, a * d - b * c);
@@ -359,6 +377,10 @@ impl Edge {
     }
     pub fn scale(&self) -> f64 {
         (self.b / (self.a * self.k)).sqrt()
+    }
+    /// The plain average of what came in, without the doubt it started with.
+    pub fn mean(&self) -> f64 {
+        self.m * self.k / self.n.max(1) as f64
     }
     pub fn p_positive(&self) -> f64 {
         t_sf(-self.m / self.scale(), 2.0 * self.a)
@@ -443,8 +465,9 @@ pub fn slope(x: &[f64], y: &[f64]) -> Slope {
     for j in 1..=lags {
         m += 2.0 * (1.0 - j as f64 / (lags as f64 + 1.0)) * u[j..].iter().zip(&u).map(|(p, q)| p * q).sum::<f64>();
     }
-    let tot: f64 = y.iter().map(|v| (v - my) * (v - my)).sum::<f64>().max(1e-300);
-    Slope { b, se: m.max(0.0).sqrt() / sxx, r2: 1.0 - e.iter().map(|v| v * v).sum::<f64>() / tot }
+    // Where nothing moved there is nothing to explain.
+    let tot: f64 = y.iter().map(|v| (v - my) * (v - my)).sum();
+    Slope { b, se: m.max(0.0).sqrt() / sxx, r2: if tot > 1e-12 { 1.0 - e.iter().map(|v| v * v).sum::<f64>() / tot } else { 0.0 } }
 }
 
 // ---------- 10. Almgren-Chriss ----------

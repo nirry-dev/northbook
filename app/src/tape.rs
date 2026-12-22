@@ -51,6 +51,11 @@ impl Tape {
         Ok(Tape { head, data: Arc::new(data), at: 0, us: 0, last: [0; 3] })
     }
 
+    /// The same day from its beginning.
+    pub fn again(self) -> Tape {
+        Tape { at: 0, us: 0, last: [0; 3], ..self }
+    }
+
     /// Seconds since the tape began.
     pub fn t(&self) -> f64 {
         self.us as f64 * 1e-6

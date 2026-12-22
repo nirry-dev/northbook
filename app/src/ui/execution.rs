@@ -75,7 +75,8 @@ pub fn show(ui: &mut Ui, l: &Lab, s: &mut Execution) {
             let safe = (0..3).min_by(|a, b| r[*a].worst.total_cmp(&r[*b].worst)).unwrap();
             let close = (r[1].mean - r[2].mean).abs() < 2.0 * r[1].se.hypot(r[2].se);
             let title = if best != 0 && close {
-                format!("Even slices and your plan cost about the same. {} has the smaller bad days.", if safe == 2 { "Your plan" } else { NAMES[safe] })
+                let bad = if (r[1].worst - r[2].worst).abs() < 0.5 { String::new() } else { format!(" {} had the smaller bad days.", NAMES[safe]) };
+                format!("Even slices and your plan cost about the same.{bad}")
             } else {
                 format!("{} costs least on average: {}.", NAMES[best], usd(r[best].mean, 0))
             };
@@ -111,7 +112,10 @@ fn controls(ui: &mut Ui, s: &mut Execution) {
     p.lots = (sh / 100.0).round();
     knob(ui, "Time allowed", format!("{} minutes", num(p.minutes, 0)), "The sale starts five minutes into the day", Slider::new(&mut p.minutes, 5.0..=60.0).step_by(1.0));
     knob(ui, "Urgency of your plan", match p.urgency { v if v < 0.05 => "0, even slices".into(), v => num(v, 1) }, "Almgren-Chriss risk aversion. Higher sells more at the start", Slider::new(&mut p.urgency, 0.0..=8.0).step_by(0.1));
-    ui.checkbox(&mut p.shock, "Liquidity shock at minute 5 of the sale").on_hover_text("80% of resting orders leave for five minutes, fair value drops 25¢ and sellers rush in");
+    // A sale of five minutes is over when the shock would come.
+    let room = p.minutes > 5.0;
+    p.shock &= room;
+    ui.add_enabled(room, Checkbox::new(&mut p.shock, "Liquidity shock at minute 5 of the sale")).on_hover_text("80% of resting orders leave for five minutes, fair value drops 25¢ and sellers rush in").on_disabled_hover_text("A sale this short is over before the shock comes");
     ui.add_space(4.0);
     ui.label("Simulated days");
     choose(ui, &mut p.runs, &[(100, "100"), (300, "300"), (1000, "1,000")]);
@@ -133,7 +137,7 @@ fn schedule_chart(ui: &mut Ui, l: &Lab, p: &Plan, h: f32) {
     let top = g.resp.rect.left_top();
     g.p.text(top, Align2::LEFT_TOP, "Shares left to sell", strong(13.5), INK);
     g.p.text(pos2(g.r.right(), top.y), Align2::RIGHT_TOP, format!("The formula expects your plan to cost {} give or take {}", usd(c.cost, 0), usd(c.sd, 0)), body(13.0), DIM);
-    g.grid_y(4, |v| num(v, 0));
+    g.grid_y(4, |v, _| num(v, 0));
     let every = [1.0, 2.0, 5.0, 10.0].into_iter().find(|s| p.minutes / s <= 8.0).unwrap_or(10.0);
     g.grid_x(&(0..=(p.minutes / every) as usize).map(|k| k as f64 * every).collect::<Vec<_>>(), |v| format!("{} min", num(v, 0)));
     if p.shock {
@@ -142,15 +146,20 @@ fn schedule_chart(ui: &mut Ui, l: &Lab, p: &Plan, h: f32) {
         g.p.text(pos2(a + 6.0, g.r.top() + 2.0), Align2::LEFT_TOP, "Shock", body(13.0), INK);
     }
     let step = p.minutes / 40.0;
-    g.line([(0.0, total), (p.minutes, 0.0)], INDIGO, 1.6);
-    g.steps(c.hold.iter().enumerate().map(|(k, v)| (k as f64 * step, 100.0 * v)), TEAL, 2.2);
+    // Each slice is sold at the start of its step.
+    let even = |k: usize| total * (1.0 - (k + 1) as f64 / 40.0);
+    let draw = |left: &dyn Fn(usize) -> f64, c, w| g.steps(std::iter::once((0.0, total)).chain((0..40).map(|k| (k as f64 * step, left(k)))).chain([(p.minutes, 0.0)]), c, w);
+    draw(&even, INDIGO, 1.6);
+    draw(&|k| 100.0 * c.hold[k + 1], TEAL, 2.2);
     let k = 14;
-    let (y1, y2) = (100.0 * c.hold[k], total * (1.0 - k as f64 / 40.0));
-    if (g.sy(y1) - g.sy(y2)).abs() > 24.0 {
-        g.text(k as f64 * step, y1, vec2(-8.0, 6.0), Align2::RIGHT_TOP, "Your plan", INK);
-        g.text(k as f64 * step, y2, vec2(8.0, -4.0), Align2::LEFT_BOTTOM, "Even slices", INK);
+    let (y1, y2) = (100.0 * c.hold[k + 1], even(k));
+    if (0..40).all(|k| (100.0 * c.hold[k + 1] - even(k)).abs() < 1e-3 * total) {
+        g.tag(k as f64 * step, y2, vec2(8.0, -4.0), Align2::LEFT_BOTTOM, "Even slices, and your plan is the same", INK);
+    } else if (g.sy(y1) - g.sy(y2)).abs() > 24.0 {
+        g.tag(k as f64 * step, y1, vec2(-8.0, 6.0), Align2::RIGHT_TOP, "Your plan", INK);
+        g.tag(k as f64 * step, y2, vec2(8.0, -4.0), Align2::LEFT_BOTTOM, "Even slices", INK);
     } else {
-        g.text(k as f64 * step, y2, vec2(8.0, -4.0), Align2::LEFT_BOTTOM, "Even slices, and your plan just below", INK);
+        g.tag(k as f64 * step, y2, vec2(8.0, -4.0), Align2::LEFT_BOTTOM, "Even slices, and your plan just below", INK);
     }
     if let Some(x) = g.hover() {
         let k = ((x / step) as usize).min(39);
@@ -170,12 +179,14 @@ fn spread(ui: &mut Ui, p: &Plan, r: &[Outcome; 3], h: f32) {
     let pad = 0.04 * (hi - lo);
     let g = plot(ui, vec2(ui.available_width(), h), [104.0, 178.0, 26.0, 24.0], (lo - pad, hi + pad), (0.0, 3.0), "Cost of each method on every simulated day");
     let top = g.resp.rect.left_top();
-    g.p.text(top, Align2::LEFT_TOP, "Cost on each day", strong(13.5), INK);
+    let t = g.p.text(top, Align2::LEFT_TOP, "Cost on each day", strong(13.5), INK);
+    g.p.text(pos2(t.right() + 12.0, top.y + 0.5), Align2::LEFT_TOP, "Tall line: average. Short line: average of the worst 2.5%", body(13.0), DIM);
     g.p.text(pos2(g.r.right() + 82.0, top.y), Align2::RIGHT_TOP, "Average", body(13.0), DIM);
     g.p.text(pos2(g.r.right() + 174.0, top.y), Align2::RIGHT_TOP, "Worst 2.5%", body(13.0), DIM);
-    g.grid_x(&ticks(g.x.0, g.x.1, 7), |v| usd(v, 0));
-    for v in ticks(g.x.0, g.x.1, 7) {
-        g.vline(v, fade(LINE, 0.75));
+    let t = ticks(g.x.0, g.x.1, 7);
+    g.grid_x(&t, |v| usd(v, places(gap(&t))));
+    for v in &t {
+        g.vline(*v, fade(LINE, 0.75));
     }
     g.vline(0.0, EDGE);
     let n = 90;
@@ -232,6 +243,9 @@ fn history(ui: &mut Ui, s: &mut Execution) {
             if resp.hovered() || resp.has_focus() {
                 c.rect_filled(rect, 5.0, RAISE);
             }
+            if resp.has_focus() {
+                c.rect_stroke(rect, 5.0, Stroke::new(1.5, INK), StrokeKind::Inside);
+            }
             let y = rect.center().y;
             c.text(pos2(rect.left() + 8.0, y), Align2::LEFT_CENTER, describe(p), body(14.0), if k + 1 == s.past.len() { INK } else { DIM });
             c.text(pos2(rect.right() - 200.0, y), Align2::RIGHT_CENTER, format!("average {}", usd(r[2].mean, 0)), body(14.0), INK);
@@ -240,6 +254,7 @@ fn history(ui: &mut Ui, s: &mut Execution) {
                 back = Some(*p);
             }
         }
+        follow(ui);
     });
     if let Some(p) = back {
         s.plan = p;

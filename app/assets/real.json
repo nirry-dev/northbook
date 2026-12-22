@@ -1,689 +1,1933 @@
 {
+ "answer": "Nothing here is shown to make money. The market maker lost on every recording, the forecast was seldom larger than the cost of trading on it, and no daily idea held up in both periods. What did hold up: waiting for a better moment saved 0.15 to 0.19 cents a share, and options cost 3.5 to 4.5 times as much to trade as shares.",
  "sections": [
   {
-   "title": "The forecast at the best prices in the country",
-   "data": "17 funds, the best quotes and all trades of every US exchange, 1 and 2 July 2026. Trades reported far from the market's price upset the forecast, so the app now leaves them out. On the same days it then explains 5.0% of the moves, between 4.4% and 5.5%. That was measured after the test, so it doesn't count",
+   "title": "The forecast, and waiting for a better moment",
+   "data": "17 funds in four recordings",
    "rows": [
     {
-     "claim": "The 30-second forecast beats 'no change' on real quotes",
-     "result": "No. Following it would have been 7.8% worse than expecting no change",
-     "passed": false,
-     "range": [
-      -0.3427724668144884,
-      -0.07798794383256626,
-      0.05255028994936327
+     "claim": "The 30-second forecast beats 'no change'",
+     "verdict": "holds",
+     "result": "It explained 3.8% to 6.4% of the moves",
+     "unit": "%",
+     "digits": 1,
+     "marks": [
+      0
+     ],
+     "seen": [
+      {
+       "name": "All US exchanges, 1 and 2 July 2026",
+       "low": 3.75561,
+       "mean": 5.0584,
+       "high": 6.36118,
+       "verdict": "holds"
+      },
+      {
+       "name": "IEX, 17, 18 and 21 December 2026",
+       "low": 3.14133,
+       "mean": 4.35797,
+       "high": 5.57461,
+       "verdict": "holds"
+      },
+      {
+       "name": "Nasdaq, 10 to 12 December 2025",
+       "low": 2.02019,
+       "mean": 3.7881,
+       "high": 5.55602,
+       "verdict": "holds"
+      },
+      {
+       "name": "Nasdaq, 30 December 2019 and 30 January 2020",
+       "low": 3.25889,
+       "mean": 6.35986,
+       "high": 9.46083,
+       "verdict": "holds"
+      }
+     ]
+    },
+    {
+     "claim": "Waiting up to a minute, until 70% of the shares at the best prices are on the same side as your order, saves money on an order you would place anyway",
+     "verdict": "holds",
+     "result": "It saved 0.15 to 0.19 cents a share, for an average wait of 16 to 23 seconds. One order in four did better and one in seven worse",
+     "unit": "¢",
+     "digits": 2,
+     "marks": [
+      0
+     ],
+     "seen": [
+      {
+       "name": "All US exchanges, 1 and 2 July 2026",
+       "low": 0.160527,
+       "mean": 0.189742,
+       "high": 0.218956,
+       "verdict": "holds"
+      },
+      {
+       "name": "IEX, 17, 18 and 21 December 2026",
+       "low": 0.124564,
+       "mean": 0.145714,
+       "high": 0.166864,
+       "verdict": "holds"
+      },
+      {
+       "name": "Nasdaq, 10 to 12 December 2025",
+       "low": 0.145907,
+       "mean": 0.165352,
+       "high": 0.184796,
+       "verdict": "holds"
+      },
+      {
+       "name": "Nasdaq, 30 December 2019 and 30 January 2020",
+       "low": 0.153601,
+       "mean": 0.187679,
+       "high": 0.221758,
+       "verdict": "holds"
+      }
+     ]
+    },
+    {
+     "claim": "Waiting for the forecast to turn saves money too",
+     "verdict": "holds",
+     "result": "0.14 to 0.17 cents a share",
+     "unit": "¢",
+     "digits": 2,
+     "marks": [
+      0
+     ],
+     "seen": [
+      {
+       "name": "All US exchanges, 1 and 2 July 2026",
+       "low": 0.144607,
+       "mean": 0.17118,
+       "high": 0.197753,
+       "verdict": "holds"
+      },
+      {
+       "name": "IEX, 17, 18 and 21 December 2026",
+       "low": 0.123925,
+       "mean": 0.13851,
+       "high": 0.153095,
+       "verdict": "holds"
+      },
+      {
+       "name": "Nasdaq, 10 to 12 December 2025",
+       "low": 0.122075,
+       "mean": 0.1467,
+       "high": 0.171325,
+       "verdict": "holds"
+      },
+      {
+       "name": "Nasdaq, 30 December 2019 and 30 January 2020",
+       "low": 0.140719,
+       "mean": 0.168042,
+       "high": 0.195364,
+       "verdict": "holds"
+      }
+     ]
+    },
+    {
+     "claim": "Waiting for the forecast saves more than waiting for a forecast from another time of day",
+     "verdict": "holds",
+     "result": "0.14 to 0.17 cents a share more. The other forecasts saved nothing",
+     "unit": "¢",
+     "digits": 2,
+     "marks": [
+      0
+     ],
+     "seen": [
+      {
+       "name": "All US exchanges, 1 and 2 July 2026",
+       "low": 0.142469,
+       "mean": 0.167593,
+       "high": 0.192718,
+       "verdict": "holds"
+      },
+      {
+       "name": "IEX, 17, 18 and 21 December 2026",
+       "low": 0.123258,
+       "mean": 0.138862,
+       "high": 0.154467,
+       "verdict": "holds"
+      },
+      {
+       "name": "Nasdaq, 10 to 12 December 2025",
+       "low": 0.121502,
+       "mean": 0.147663,
+       "high": 0.173824,
+       "verdict": "holds"
+      },
+      {
+       "name": "Nasdaq, 30 December 2019 and 30 January 2020",
+       "low": 0.138913,
+       "mean": 0.165376,
+       "high": 0.191839,
+       "verdict": "holds"
+      }
+     ]
+    },
+    {
+     "claim": "Waiting for the forecast saves more than waiting for the book to lean",
+     "verdict": "open",
+     "result": "It saved 0.01 to 0.02 cents a share less, which luck could explain. So the app waits for the book",
+     "unit": "¢",
+     "digits": 2,
+     "marks": [
+      0
+     ],
+     "seen": [
+      {
+       "name": "All US exchanges, 1 and 2 July 2026",
+       "low": -0.0537329,
+       "mean": -0.0185617,
+       "high": 0.0166095,
+       "verdict": "open"
+      },
+      {
+       "name": "IEX, 17, 18 and 21 December 2026",
+       "low": -0.0299614,
+       "mean": -0.00720349,
+       "high": 0.0155544,
+       "verdict": "open"
+      },
+      {
+       "name": "Nasdaq, 10 to 12 December 2025",
+       "low": -0.04493,
+       "mean": -0.0186514,
+       "high": 0.0076273,
+       "verdict": "open"
+      },
+      {
+       "name": "Nasdaq, 30 December 2019 and 30 January 2020",
+       "low": -0.0351425,
+       "mean": -0.0196377,
+       "high": -0.00413297,
+       "verdict": "false"
+      }
+     ]
+    },
+    {
+     "claim": "The saving is also there at prices outside the exchange that was recorded",
+     "verdict": "open",
+     "result": "Too few trades there to tell",
+     "unit": "¢",
+     "digits": 2,
+     "marks": [
+      0
+     ],
+     "seen": [
+      {
+       "name": "IEX, 17, 18 and 21 December 2026",
+       "low": -0.0816119,
+       "mean": 0.0141414,
+       "high": 0.109895,
+       "verdict": "open"
+      },
+      {
+       "name": "Nasdaq, 10 to 12 December 2025",
+       "low": -0.108107,
+       "mean": -0.00170503,
+       "high": 0.104697,
+       "verdict": "open"
+      },
+      {
+       "name": "Nasdaq, 30 December 2019 and 30 January 2020",
+       "low": -0.24443,
+       "mean": 0.114458,
+       "high": 0.473346,
+       "verdict": "open"
+      }
+     ]
+    },
+    {
+     "claim": "The forecast also predicts prices outside the exchange that was recorded",
+     "verdict": "open",
+     "result": "It explained −1.1% to 0.3% of those moves, which luck could explain either way",
+     "unit": "%",
+     "digits": 1,
+     "marks": [
+      0
+     ],
+     "seen": [
+      {
+       "name": "IEX, 17, 18 and 21 December 2026",
+       "low": -1.16996,
+       "mean": 0.281132,
+       "high": 1.73223,
+       "verdict": "open"
+      },
+      {
+       "name": "Nasdaq, 10 to 12 December 2025",
+       "low": -2.602,
+       "mean": -1.06766,
+       "high": 0.46669,
+       "verdict": "open"
+      },
+      {
+       "name": "Nasdaq, 30 December 2019 and 30 January 2020",
+       "low": -3.50612,
+       "mean": -0.71075,
+       "high": 2.08462,
+       "verdict": "open"
+      }
      ]
     },
     {
      "claim": "Trading the forecast pays when it is larger than the cost of trading",
-     "result": "2.6 cents a share lost on each of 67 trades",
-     "passed": false,
-     "range": [
-      -3.394304314549828,
-      -2.569784826865672,
-      -1.5785206753760046
+     "verdict": "open",
+     "result": "It was that large only 25 times, for 17 funds over 10 days. That is too seldom to tell",
+     "unit": "¢",
+     "digits": 1,
+     "marks": [
+      0
+     ],
+     "seen": [
+      {
+       "name": "All US exchanges, 1 and 2 July 2026",
+       "low": -8.93615,
+       "mean": -1.8269,
+       "high": 5.28235,
+       "verdict": "open"
+      },
+      {
+       "name": "Nasdaq, 30 December 2019 and 30 January 2020",
+       "low": -37.6047,
+       "mean": -3.54676,
+       "high": 30.5111,
+       "verdict": "open"
+      }
      ]
     },
     {
-     "claim": "Waiting up to a minute for the forecast to turn saves money on an order you would place anyway",
-     "result": "It saved 0.15 cents a share on 22,304 orders, between 0.13 and 0.16, for a wait of 11 seconds",
-     "passed": true,
-     "range": [
-      0.1337375881082055,
-      0.14661047345767575,
-      0.1597222562747761
+     "claim": "Four signals together forecast better than the balance of the book alone",
+     "verdict": "open",
+     "result": "They explained 0.0 to 1.2 points less. The app now uses all four only while they are ahead",
+     "unit": "%",
+     "digits": 1,
+     "marks": [
+      0
+     ],
+     "seen": [
+      {
+       "name": "All US exchanges, 1 and 2 July 2026",
+       "low": -0.308512,
+       "mean": -0.0327892,
+       "high": 0.242933,
+       "verdict": "open"
+      },
+      {
+       "name": "IEX, 17, 18 and 21 December 2026",
+       "low": -2.76009,
+       "mean": -1.22527,
+       "high": 0.309554,
+       "verdict": "open"
+      },
+      {
+       "name": "Nasdaq, 10 to 12 December 2025",
+       "low": -1.0363,
+       "mean": -0.558841,
+       "high": -0.0813828,
+       "verdict": "false"
+      },
+      {
+       "name": "Nasdaq, 30 December 2019 and 30 January 2020",
+       "low": -1.09554,
+       "mean": -0.602995,
+       "high": -0.110448,
+       "verdict": "false"
+      }
      ]
     },
     {
-     "claim": "Order flow at the best quotes explains most of the price move in the same 10 seconds",
-     "result": "Typically 73% of it, by day",
-     "passed": true,
-     "range": null
+     "claim": "That change made the forecast better",
+     "verdict": "open",
+     "result": "By 0.1 to 1.1 points, and beyond luck in two of the four recordings",
+     "unit": "%",
+     "digits": 1,
+     "marks": [
+      0
+     ],
+     "seen": [
+      {
+       "name": "All US exchanges, 1 and 2 July 2026",
+       "low": -0.173171,
+       "mean": 0.0909608,
+       "high": 0.355092,
+       "verdict": "open"
+      },
+      {
+       "name": "IEX, 17, 18 and 21 December 2026",
+       "low": -0.403465,
+       "mean": 1.11632,
+       "high": 2.6361,
+       "verdict": "open"
+      },
+      {
+       "name": "Nasdaq, 10 to 12 December 2025",
+       "low": 0.0784532,
+       "mean": 0.498284,
+       "high": 0.918114,
+       "verdict": "holds"
+      },
+      {
+       "name": "Nasdaq, 30 December 2019 and 30 January 2020",
+       "low": 0.170288,
+       "mean": 0.534384,
+       "high": 0.89848,
+       "verdict": "holds"
+      }
+     ]
     },
     {
-     "claim": "Order flow says almost nothing about the next 10 seconds",
-     "result": "Typically 0.2% to 0.7% of it, by day",
-     "passed": true,
-     "range": null
+     "claim": "Order flow explains more than half of the move in the same ten seconds",
+     "verdict": "holds",
+     "result": "62% to 71% of it",
+     "unit": "%",
+     "digits": 0,
+     "marks": [
+      50
+     ],
+     "seen": [
+      {
+       "name": "All US exchanges, 1 and 2 July 2026",
+       "low": 66.0179,
+       "mean": 68.9356,
+       "high": 71.8533,
+       "verdict": "holds"
+      },
+      {
+       "name": "IEX, 17, 18 and 21 December 2026",
+       "low": 55.5599,
+       "mean": 64.3357,
+       "high": 73.1116,
+       "verdict": "holds"
+      },
+      {
+       "name": "Nasdaq, 10 to 12 December 2025",
+       "low": 65.4472,
+       "mean": 70.7265,
+       "high": 76.0058,
+       "verdict": "holds"
+      },
+      {
+       "name": "Nasdaq, 30 December 2019 and 30 January 2020",
+       "low": 53.5227,
+       "mean": 61.9697,
+       "high": 70.4166,
+       "verdict": "holds"
+      }
+     ]
+    },
+    {
+     "claim": "Order flow says almost nothing about the next ten seconds",
+     "verdict": "holds",
+     "result": "At most 0.2% of the move, with a limit of 2%",
+     "unit": "%",
+     "digits": 1,
+     "marks": [
+      2
+     ],
+     "seen": [
+      {
+       "name": "All US exchanges, 1 and 2 July 2026",
+       "low": -0.138913,
+       "mean": 0.166756,
+       "high": 0.472425,
+       "verdict": "holds"
+      },
+      {
+       "name": "IEX, 17, 18 and 21 December 2026",
+       "low": -0.353269,
+       "mean": -0.0193583,
+       "high": 0.314553,
+       "verdict": "holds"
+      },
+      {
+       "name": "Nasdaq, 10 to 12 December 2025",
+       "low": -0.765015,
+       "mean": -0.311452,
+       "high": 0.142112,
+       "verdict": "holds"
+      },
+      {
+       "name": "Nasdaq, 30 December 2019 and 30 January 2020",
+       "low": -0.661385,
+       "mean": -0.129222,
+       "high": 0.402941,
+       "verdict": "holds"
+      }
+     ]
     },
     {
      "claim": "SPY's move in the last second predicts the next five seconds of the other funds",
-     "result": "It explains 0.2% of the moves, between 0.1% and 0.2%",
-     "passed": true,
-     "range": [
-      0.001224915783335549,
-      0.0018123100111839474,
-      0.002486502137332837
+     "verdict": "open",
+     "result": "It explained −0.1% to 0.5% of the moves, beyond luck in one of the four recordings",
+     "unit": "%",
+     "digits": 1,
+     "marks": [
+      0
+     ],
+     "seen": [
+      {
+       "name": "All US exchanges, 1 and 2 July 2026",
+       "low": 0.0437167,
+       "mean": 0.181231,
+       "high": 0.318745,
+       "verdict": "holds"
+      },
+      {
+       "name": "IEX, 17, 18 and 21 December 2026",
+       "low": -0.282822,
+       "mean": -0.103029,
+       "high": 0.0767638,
+       "verdict": "open"
+      },
+      {
+       "name": "Nasdaq, 10 to 12 December 2025",
+       "low": -0.165951,
+       "mean": 0.370737,
+       "high": 0.907425,
+       "verdict": "open"
+      },
+      {
+       "name": "Nasdaq, 30 December 2019 and 30 January 2020",
+       "low": -0.0180928,
+       "mean": 0.521809,
+       "high": 1.06171,
+       "verdict": "open"
+      }
      ]
     }
    ]
   },
   {
-   "title": "The desk's models on recorded US quotes",
-   "data": "17 funds, every quote and trade on the IEX exchange, 17, 18 and 21 December 2026",
+   "title": "The other models",
+   "data": "17 funds in the same recordings",
    "rows": [
     {
-     "claim": "The 30-second forecast beats 'no change' on real quotes",
-     "result": "It explains 3.2% of the moves, between 2.4% and 4.1%",
-     "passed": true,
-     "range": [
-      0.024004205094516253,
-      0.03241651236093649,
-      0.041146037287331495
+     "claim": "The volatility model beats the plain average of the last half hour",
+     "verdict": "open",
+     "result": "It was about as good",
+     "unit": "",
+     "digits": 2,
+     "marks": [
+      0
+     ],
+     "seen": [
+      {
+       "name": "All US exchanges, 1 and 2 July 2026",
+       "low": -0.0203116,
+       "mean": 0.00222537,
+       "high": 0.0247623,
+       "verdict": "open"
+      },
+      {
+       "name": "IEX, 17, 18 and 21 December 2026",
+       "low": -0.332128,
+       "mean": 0.220783,
+       "high": 0.773693,
+       "verdict": "open"
+      },
+      {
+       "name": "Nasdaq, 10 to 12 December 2025",
+       "low": -0.0254296,
+       "mean": 0.00181035,
+       "high": 0.0290503,
+       "verdict": "open"
+      },
+      {
+       "name": "Nasdaq, 30 December 2019 and 30 January 2020",
+       "low": -0.145074,
+       "mean": 0.0654111,
+       "high": 0.275897,
+       "verdict": "open"
+      }
      ]
     },
     {
-     "claim": "Trading the forecast pays when it is larger than the cost of trading",
-     "result": "2.6 cents a share lost on each of 28 trades",
-     "passed": false,
-     "range": [
-      -3.4242881418714286,
-      -2.623256285714286,
-      -1.4787083416545452
+     "claim": "About 95% of 30-second moves stay inside the volatility band",
+     "verdict": "open",
+     "result": "94% to 95% did, but on the older Nasdaq days the range is a little too wide to be sure",
+     "unit": "%",
+     "digits": 1,
+     "marks": [
+      93.0,
+      97.0
+     ],
+     "seen": [
+      {
+       "name": "All US exchanges, 1 and 2 July 2026",
+       "low": 93.168,
+       "mean": 94.5308,
+       "high": 95.8936,
+       "verdict": "holds"
+      },
+      {
+       "name": "IEX, 17, 18 and 21 December 2026",
+       "low": 93.7191,
+       "mean": 94.6864,
+       "high": 95.6537,
+       "verdict": "holds"
+      },
+      {
+       "name": "Nasdaq, 10 to 12 December 2025",
+       "low": 93.2676,
+       "mean": 94.417,
+       "high": 95.5664,
+       "verdict": "holds"
+      },
+      {
+       "name": "Nasdaq, 30 December 2019 and 30 January 2020",
+       "low": 92.3078,
+       "mean": 93.7764,
+       "high": 95.245,
+       "verdict": "open"
+      }
      ]
     },
     {
-     "claim": "Waiting up to a minute for the forecast to turn saves money on an order you would place anyway",
-     "result": "It saved 0.12 cents a share on 33,456 orders, between 0.10 and 0.13, for a wait of 18 seconds",
-     "passed": true,
-     "range": [
-      0.10196706230273234,
-      0.11570420851267336,
-      0.1278686868558653
+     "claim": "Prices move more after a stress alarm than at other times",
+     "verdict": "open",
+     "result": "1.7 to 4.9 times the day's average over the next five minutes, against about 1 at other times. Alarms are few, so only the national recording settles it",
+     "unit": "",
+     "digits": 1,
+     "marks": [
+      0
+     ],
+     "seen": [
+      {
+       "name": "All US exchanges, 1 and 2 July 2026",
+       "low": 0.382275,
+       "mean": 0.687966,
+       "high": 0.993657,
+       "verdict": "holds"
+      },
+      {
+       "name": "IEX, 17, 18 and 21 December 2026",
+       "low": -0.0379953,
+       "mean": 3.93745,
+       "high": 7.9129,
+       "verdict": "open"
+      },
+      {
+       "name": "Nasdaq, 10 to 12 December 2025",
+       "low": -0.709012,
+       "mean": 1.47907,
+       "high": 3.66716,
+       "verdict": "open"
+      },
+      {
+       "name": "Nasdaq, 30 December 2019 and 30 January 2020",
+       "low": -0.598078,
+       "mean": 1.18906,
+       "high": 2.9762,
+       "verdict": "open"
+      }
      ]
     },
     {
-     "claim": "The forecast also predicts prices outside IEX",
-     "result": "It explains 0.6% of the moves, between −0.7% and 1.6%",
-     "passed": false,
-     "range": [
-      -0.007236582777123891,
-      0.005905706056228411,
-      0.016235440092689384
+     "claim": "Stress alarms pick rougher times than simply looking at the last minute",
+     "verdict": "open",
+     "result": "No sign of it. Both picked equally rough times",
+     "unit": "",
+     "digits": 1,
+     "marks": [
+      0
+     ],
+     "seen": [
+      {
+       "name": "All US exchanges, 1 and 2 July 2026",
+       "low": -0.240481,
+       "mean": -0.0700638,
+       "high": 0.100353,
+       "verdict": "open"
+      },
+      {
+       "name": "IEX, 17, 18 and 21 December 2026",
+       "low": -2.56253,
+       "mean": -0.0170177,
+       "high": 2.52849,
+       "verdict": "open"
+      },
+      {
+       "name": "Nasdaq, 10 to 12 December 2025",
+       "low": -0.230748,
+       "mean": -0.0949378,
+       "high": 0.0408719,
+       "verdict": "open"
+      },
+      {
+       "name": "Nasdaq, 30 December 2019 and 30 January 2020",
+       "low": -0.675677,
+       "mean": -0.153301,
+       "high": 0.369075,
+       "verdict": "open"
+      }
      ]
     },
     {
-     "claim": "The saving from waiting is there at prices outside IEX too",
-     "result": "Nothing that can be measured on 1,365 orders: between 0.07 cents a share lost and 0.07 saved",
-     "passed": false,
-     "range": [
-      -0.07385247261728028,
-      -0.0029304029304029304,
-      0.06649253866821582
+     "claim": "The trade-burst model knows how busy the next second will be better than the average of the last five minutes",
+     "verdict": "open",
+     "result": "It was about as good",
+     "unit": "",
+     "digits": 2,
+     "marks": [
+      0
+     ],
+     "seen": [
+      {
+       "name": "All US exchanges, 1 and 2 July 2026",
+       "low": -0.0791845,
+       "mean": -0.0014783,
+       "high": 0.0762279,
+       "verdict": "open"
+      },
+      {
+       "name": "IEX, 17, 18 and 21 December 2026",
+       "low": -0.115251,
+       "mean": -0.0238427,
+       "high": 0.0675659,
+       "verdict": "open"
+      },
+      {
+       "name": "Nasdaq, 10 to 12 December 2025",
+       "low": -0.0543194,
+       "mean": 0.0324483,
+       "high": 0.119216,
+       "verdict": "open"
+      },
+      {
+       "name": "Nasdaq, 30 December 2019 and 30 January 2020",
+       "low": -0.0821828,
+       "mean": -0.0288489,
+       "high": 0.0244849,
+       "verdict": "open"
+      }
      ]
     },
     {
-     "claim": "Order flow at the best quotes explains most of the price move in the same 10 seconds",
-     "result": "Typically 69% to 74% of it, by day",
-     "passed": true,
-     "range": null
-    },
-    {
-     "claim": "Order flow says almost nothing about the next 10 seconds",
-     "result": "Typically 0.2% to 0.5% of it, by day",
-     "passed": true,
-     "range": null
-    },
-    {
-     "claim": "SPY's move in the last second predicts the next five seconds of the other funds",
-     "result": "No. Following it would have been 0.1% worse than expecting no change",
-     "passed": false,
-     "range": [
-      -0.0019004609875524028,
-      -0.0010302919362987421,
-      -0.00018157684622002087
+     "claim": "The fair-value filter is closer to the mid price than the last trade is",
+     "verdict": "open",
+     "result": "14% closer at the best national prices, and 8% further away on Nasdaq",
+     "unit": "%",
+     "digits": 0,
+     "marks": [
+      0
+     ],
+     "seen": [
+      {
+       "name": "All US exchanges, 1 and 2 July 2026",
+       "low": 9.77183,
+       "mean": 14.418,
+       "high": 19.0641,
+       "verdict": "holds"
+      },
+      {
+       "name": "IEX, 17, 18 and 21 December 2026",
+       "low": -1.2666,
+       "mean": -0.29411,
+       "high": 0.67838,
+       "verdict": "open"
+      },
+      {
+       "name": "Nasdaq, 10 to 12 December 2025",
+       "low": -9.96742,
+       "mean": -7.99653,
+       "high": -6.02564,
+       "verdict": "false"
+      },
+      {
+       "name": "Nasdaq, 30 December 2019 and 30 January 2020",
+       "low": -11.5535,
+       "mean": -7.9918,
+       "high": -4.43012,
+       "verdict": "false"
+      }
      ]
     },
+    {
+     "claim": "The fair value's 95% range holds the mid price about 95% of the time",
+     "verdict": "open",
+     "result": "87% to 91% of the time",
+     "unit": "%",
+     "digits": 1,
+     "marks": [
+      90.0,
+      99.0
+     ],
+     "seen": [
+      {
+       "name": "All US exchanges, 1 and 2 July 2026",
+       "low": 88.3946,
+       "mean": 89.8539,
+       "high": 91.3133,
+       "verdict": "open"
+      },
+      {
+       "name": "IEX, 17, 18 and 21 December 2026",
+       "low": 89.0691,
+       "mean": 90.8884,
+       "high": 92.7077,
+       "verdict": "open"
+      },
+      {
+       "name": "Nasdaq, 10 to 12 December 2025",
+       "low": 85.2043,
+       "mean": 87.0395,
+       "high": 88.8746,
+       "verdict": "false"
+      },
+      {
+       "name": "Nasdaq, 30 December 2019 and 30 January 2020",
+       "low": 87.3395,
+       "mean": 89.3802,
+       "high": 91.4209,
+       "verdict": "open"
+      }
+     ]
+    },
+    {
+     "claim": "The price-impact slope of the past hour says how far the next orders move the price",
+     "verdict": "open",
+     "result": "It explained 10% of the moves on Nasdaq in 2025 and nothing measurable elsewhere",
+     "unit": "%",
+     "digits": 0,
+     "marks": [
+      0
+     ],
+     "seen": [
+      {
+       "name": "All US exchanges, 1 and 2 July 2026",
+       "low": -126.465,
+       "mean": -53.2599,
+       "high": 19.9453,
+       "verdict": "open"
+      },
+      {
+       "name": "IEX, 17, 18 and 21 December 2026",
+       "low": -5.00433,
+       "mean": -2.09364,
+       "high": 0.817056,
+       "verdict": "open"
+      },
+      {
+       "name": "Nasdaq, 10 to 12 December 2025",
+       "low": 2.84099,
+       "mean": 9.62773,
+       "high": 16.4145,
+       "verdict": "holds"
+      },
+      {
+       "name": "Nasdaq, 30 December 2019 and 30 January 2020",
+       "low": -10.5041,
+       "mean": 6.59361,
+       "high": 23.6913,
+       "verdict": "open"
+      }
+     ]
+    },
+    {
+     "claim": "A half hour loses more than the worst-case line about 2.5% of the time",
+     "verdict": "open",
+     "result": "1.6% to 2.3% of the time, but two or three days are too few to be sure",
+     "unit": "%",
+     "digits": 1,
+     "marks": [
+      1.25,
+      5.0
+     ],
+     "seen": [
+      {
+       "name": "All US exchanges, 1 and 2 July 2026",
+       "low": -0.460009,
+       "mean": 1.91473,
+       "high": 4.28946,
+       "verdict": "open"
+      },
+      {
+       "name": "IEX, 17, 18 and 21 December 2026",
+       "low": -0.0311222,
+       "mean": 1.63837,
+       "high": 3.30787,
+       "verdict": "open"
+      },
+      {
+       "name": "Nasdaq, 10 to 12 December 2025",
+       "low": -0.728305,
+       "mean": 1.83577,
+       "high": 4.39984,
+       "verdict": "open"
+      },
+      {
+       "name": "Nasdaq, 30 December 2019 and 30 January 2020",
+       "low": -0.6179,
+       "mean": 2.27004,
+       "high": 5.15797,
+       "verdict": "open"
+      }
+     ]
+    },
+    {
+     "claim": "About 95% of sales cost within two of the plan's margins of what it expects",
+     "verdict": "open",
+     "result": "95% to 98% of them. What a large order itself does to the price can't be seen in a recording",
+     "unit": "%",
+     "digits": 1,
+     "marks": [
+      90.0,
+      99.0
+     ],
+     "seen": [
+      {
+       "name": "All US exchanges, 1 and 2 July 2026",
+       "low": 90.489,
+       "mean": 95.8824,
+       "high": 101.276,
+       "verdict": "open"
+      },
+      {
+       "name": "IEX, 17, 18 and 21 December 2026",
+       "low": 95.0949,
+       "mean": 97.7778,
+       "high": 100.461,
+       "verdict": "open"
+      },
+      {
+       "name": "Nasdaq, 10 to 12 December 2025",
+       "low": 93.0606,
+       "mean": 96.0784,
+       "high": 99.0962,
+       "verdict": "open"
+      },
+      {
+       "name": "Nasdaq, 30 December 2019 and 30 January 2020",
+       "low": 91.1624,
+       "mean": 95.4902,
+       "high": 99.818,
+       "verdict": "open"
+      }
+     ]
+    },
+    {
+     "claim": "The range for the maker's edge holds what its later fills earn",
+     "verdict": "open",
+     "result": "50% to 80% of the time, against the 95% it is built for",
+     "unit": "%",
+     "digits": 0,
+     "marks": [
+      85.0,
+      100.0
+     ],
+     "seen": [
+      {
+       "name": "IEX, 17, 18 and 21 December 2026",
+       "low": 57.5327,
+       "mean": 79.5918,
+       "high": 93.5471,
+       "verdict": "open"
+      },
+      {
+       "name": "Nasdaq, 10 to 12 December 2025",
+       "low": 34.7261,
+       "mean": 56.8627,
+       "high": 77.2052,
+       "verdict": "false"
+      },
+      {
+       "name": "Nasdaq, 30 December 2019 and 30 January 2020",
+       "low": 24.2204,
+       "mean": 50.0,
+       "high": 75.7796,
+       "verdict": "false"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "title": "The market maker",
+   "data": "17 funds in the three recordings of a single exchange, where its place in the queue can be worked out",
+   "rows": [
     {
      "claim": "The default market maker earns more than its fees",
-     "result": "It lost $604 a fund a day, between −$724 and −$496",
-     "passed": false,
-     "range": [
-      -724.1154806214208,
-      -604.4802368388455,
-      -496.07787438773585
+     "verdict": "false",
+     "result": "It lost $605 to $4,241 a fund a day",
+     "unit": "$",
+     "digits": 0,
+     "marks": [
+      0
+     ],
+     "seen": [
+      {
+       "name": "IEX, 17, 18 and 21 December 2026",
+       "low": -840.663,
+       "mean": -605.411,
+       "high": -370.159,
+       "verdict": "false"
+      },
+      {
+       "name": "Nasdaq, 10 to 12 December 2025",
+       "low": -5569.93,
+       "mean": -4241.22,
+       "high": -2912.51,
+       "verdict": "false"
+      },
+      {
+       "name": "Nasdaq, 30 December 2019 and 30 January 2020",
+       "low": -3100.97,
+       "mean": -2108.33,
+       "high": -1115.68,
+       "verdict": "false"
+      }
      ]
     },
     {
      "claim": "Before fees, the default maker earns the spread it quotes",
-     "result": "It lost $166 a fund a day, between −$231 and −$105",
-     "passed": false,
-     "range": [
-      -231.17141909844736,
-      -165.59689529269346,
-      -104.95161472605301
-     ]
-    },
-    {
-     "claim": "Standing down when stress is likely improves the maker",
-     "result": "A difference of $7 a fund a day, between $1 and $14",
-     "passed": true,
-     "range": [
-      1.3521945778693472,
-      7.239966074625649,
-      13.596505066276853
+     "verdict": "false",
+     "result": "It lost $167 to $2,079 a fund a day",
+     "unit": "$",
+     "digits": 0,
+     "marks": [
+      0
+     ],
+     "seen": [
+      {
+       "name": "IEX, 17, 18 and 21 December 2026",
+       "low": -295.356,
+       "mean": -167.17,
+       "high": -38.9839,
+       "verdict": "false"
+      },
+      {
+       "name": "Nasdaq, 10 to 12 December 2025",
+       "low": -2927.21,
+       "mean": -2079.31,
+       "high": -1231.41,
+       "verdict": "false"
+      },
+      {
+       "name": "Nasdaq, 30 December 2019 and 30 January 2020",
+       "low": -1636.1,
+       "mean": -1038.7,
+       "high": -441.298,
+       "verdict": "false"
+      }
      ]
     },
     {
      "claim": "Market-maker settings that did best on the explored days beat the defaults",
-     "result": "A difference of $435 a fund a day, between $355 and $524",
-     "passed": true,
-     "range": [
-      354.5156629266184,
-      435.47753024101246,
-      523.8167388544824
+     "verdict": "holds",
+     "result": "$437 to $3,407 a fund a day better, because they trade less",
+     "unit": "$",
+     "digits": 0,
+     "marks": [
+      0
+     ],
+     "seen": [
+      {
+       "name": "IEX, 17, 18 and 21 December 2026",
+       "low": 259.489,
+       "mean": 437.231,
+       "high": 614.973,
+       "verdict": "holds"
+      },
+      {
+       "name": "Nasdaq, 10 to 12 December 2025",
+       "low": 2296.06,
+       "mean": 3406.74,
+       "high": 4517.42,
+       "verdict": "holds"
+      },
+      {
+       "name": "Nasdaq, 30 December 2019 and 30 January 2020",
+       "low": 817.73,
+       "mean": 1527.79,
+       "high": 2237.85,
+       "verdict": "holds"
+      }
      ]
     },
     {
-     "claim": "Those settings earn more than their fees (risk aversion 0.1, 1 lot)",
-     "result": "It lost $169 a fund a day, between −$207 and −$136",
-     "passed": false,
-     "range": [
-      -206.91565177846925,
-      -169.00270659783303,
-      -136.48771226467227
+     "claim": "Those settings earn more than their fees",
+     "verdict": "false",
+     "result": "It lost $168 to $834 a fund a day",
+     "unit": "$",
+     "digits": 0,
+     "marks": [
+      0
+     ],
+     "seen": [
+      {
+       "name": "IEX, 17, 18 and 21 December 2026",
+       "low": -236.981,
+       "mean": -168.18,
+       "high": -99.3792,
+       "verdict": "false"
+      },
+      {
+       "name": "Nasdaq, 10 to 12 December 2025",
+       "low": -1076.25,
+       "mean": -834.481,
+       "high": -592.716,
+       "verdict": "false"
+      },
+      {
+       "name": "Nasdaq, 30 December 2019 and 30 January 2020",
+       "low": -867.753,
+       "mean": -580.535,
+       "high": -293.318,
+       "verdict": "false"
+      }
+     ]
+    },
+    {
+     "claim": "Standing down when stress is likely improves the maker",
+     "verdict": "open",
+     "result": "$4 to $106 a fund a day better, which luck could explain",
+     "unit": "$",
+     "digits": 0,
+     "marks": [
+      0
+     ],
+     "seen": [
+      {
+       "name": "IEX, 17, 18 and 21 December 2026",
+       "low": -5.79151,
+       "mean": 4.32101,
+       "high": 14.4335,
+       "verdict": "open"
+      },
+      {
+       "name": "Nasdaq, 10 to 12 December 2025",
+       "low": -50.6761,
+       "mean": 106.469,
+       "high": 263.614,
+       "verdict": "open"
+      },
+      {
+       "name": "Nasdaq, 30 December 2019 and 30 January 2020",
+       "low": -26.2639,
+       "mean": 37.0189,
+       "high": 100.302,
+       "verdict": "open"
+      }
+     ]
+    },
+    {
+     "claim": "The stress rule helps the market maker more than the same pauses at other times",
+     "verdict": "open",
+     "result": "$4 to $37 a fund a day better, which luck could explain",
+     "unit": "$",
+     "digits": 0,
+     "marks": [
+      0
+     ],
+     "seen": [
+      {
+       "name": "IEX, 17, 18 and 21 December 2026",
+       "low": -6.88776,
+       "mean": 3.83937,
+       "high": 14.5665,
+       "verdict": "open"
+      },
+      {
+       "name": "Nasdaq, 10 to 12 December 2025",
+       "low": -120.223,
+       "mean": 36.7013,
+       "high": 193.625,
+       "verdict": "open"
+      },
+      {
+       "name": "Nasdaq, 30 December 2019 and 30 January 2020",
+       "low": -51.6021,
+       "mean": 11.1835,
+       "high": 73.969,
+       "verdict": "open"
+      }
      ]
     }
    ]
   },
   {
-   "title": "The same models on Nasdaq, where quotes keep up with the market",
-   "data": "17 funds, best prices and trades rebuilt from every order on Nasdaq, 10, 11 and 12 December 2025",
+   "title": "Daily ideas",
+   "data": "US shares, industries, Treasuries and currencies from 1929 to 2005, and the first study's funds since 2009, after costs",
    "rows": [
     {
-     "claim": "The 30-second forecast beats 'no change' on real quotes",
-     "result": "It explains 3.3% of the moves, between 2.4% and 4.4%",
-     "passed": true,
-     "range": [
-      0.02350011239056629,
-      0.03289820008996734,
-      0.04366076574228712
+     "claim": "Funds and markets keep moving the way they have moved for 3 to 12 months",
+     "verdict": "open",
+     "result": "Its best version had a Sharpe ratio of 0.67 in 1929 to 2005 and 0.39 since 2009. Nothing is left once a trade costs 0.27%, which most did before 1975",
+     "unit": "",
+     "digits": 2,
+     "marks": [
+      0
+     ],
+     "seen": [
+      {
+       "name": "1929 to 2005",
+       "low": 0.274422,
+       "mean": 0.673425,
+       "high": 1.07243,
+       "verdict": "holds"
+      },
+      {
+       "name": "Since 2009",
+       "low": -0.474651,
+       "mean": 0.39363,
+       "high": 1.26191,
+       "verdict": "open"
+      }
      ]
     },
     {
-     "claim": "Trading the forecast pays when it is larger than the cost of trading",
-     "result": "3.0 cents a share lost on each of 84 trades",
-     "passed": false,
-     "range": [
-      -5.356280352903226,
-      -3.0117686380952384,
-      -1.2839163731323628
+     "claim": "Sectors that lagged for 1 to 10 days bounce back",
+     "verdict": "false",
+     "result": "Its best version had a Sharpe ratio of −1.79 in 1929 to 2005 and −1.12 since 2009",
+     "unit": "",
+     "digits": 2,
+     "marks": [
+      0
+     ],
+     "seen": [
+      {
+       "name": "1929 to 2005",
+       "low": -2.1814,
+       "mean": -1.79192,
+       "high": -1.40244,
+       "verdict": "false"
+      },
+      {
+       "name": "Since 2009",
+       "low": -1.99092,
+       "mean": -1.12264,
+       "high": -0.254362,
+       "verdict": "false"
+      }
      ]
     },
     {
-     "claim": "Waiting up to a minute for the forecast to turn saves money on an order you would place anyway",
-     "result": "It saved 0.13 cents a share on 33,456 orders, between 0.12 and 0.14, for a wait of 14 seconds",
-     "passed": true,
-     "range": [
-      0.12329598296542833,
-      0.13366810138689622,
-      0.14368908571354355
+     "claim": "Sectors that led for 6 to 12 months keep leading",
+     "verdict": "open",
+     "result": "Its best version had a Sharpe ratio of 0.27 in 1929 to 2005 and −0.04 since 2009",
+     "unit": "",
+     "digits": 2,
+     "marks": [
+      0
+     ],
+     "seen": [
+      {
+       "name": "1929 to 2005",
+       "low": -0.148799,
+       "mean": 0.269587,
+       "high": 0.687973,
+       "verdict": "open"
+      },
+      {
+       "name": "Since 2009",
+       "low": -0.906555,
+       "mean": -0.0382747,
+       "high": 0.830006,
+       "verdict": "open"
+      }
      ]
     },
     {
-     "claim": "The forecast also predicts the national midpoint",
-     "result": "No. Following it would have been 1.6% worse than expecting no change",
-     "passed": false,
-     "range": [
-      -0.024287615293618902,
-      -0.01598337459673681,
-      -0.008782247795247156
+     "claim": "Leaving shares when the model sees stress adds return",
+     "verdict": "open",
+     "result": "Its best version had a Sharpe ratio of −0.04 in 1929 to 2005 and 0.58 since 2009",
+     "unit": "",
+     "digits": 2,
+     "marks": [
+      0
+     ],
+     "seen": [
+      {
+       "name": "1929 to 2005",
+       "low": -0.404981,
+       "mean": -0.0433759,
+       "high": 0.318229,
+       "verdict": "open"
+      },
+      {
+       "name": "Since 2009",
+       "low": -0.285758,
+       "mean": 0.582522,
+       "high": 1.4508,
+       "verdict": "open"
+      }
      ]
     },
     {
-     "claim": "The saving from waiting is there at the national midpoint too",
-     "result": "Nothing that can be measured on 2,231 orders: between 0.11 cents a share lost and 0.01 saved",
-     "passed": false,
-     "range": [
-      -0.10972391598915988,
-      -0.04437471985656656,
-      0.011604311663813455
+     "claim": "Holding fewer shares when volatility is high adds return",
+     "verdict": "open",
+     "result": "Its best version had a Sharpe ratio of −0.11 in 1929 to 2005 and 0.32 since 2009",
+     "unit": "",
+     "digits": 2,
+     "marks": [
+      0
+     ],
+     "seen": [
+      {
+       "name": "1929 to 2005",
+       "low": -0.477669,
+       "mean": -0.110896,
+       "high": 0.255878,
+       "verdict": "open"
+      },
+      {
+       "name": "Since 2009",
+       "low": -0.547331,
+       "mean": 0.32095,
+       "high": 1.18923,
+       "verdict": "open"
+      }
      ]
     },
     {
-     "claim": "Order flow at the best quotes explains most of the price move in the same 10 seconds",
-     "result": "Typically 81% to 82% of it, by day",
-     "passed": true,
-     "range": null
-    },
-    {
-     "claim": "Order flow says almost nothing about the next 10 seconds",
-     "result": "Typically 0.2% of it, by day",
-     "passed": true,
-     "range": null
-    },
-    {
-     "claim": "SPY's move in the last second predicts the next five seconds of the other funds",
-     "result": "It explains 0.4% of the moves, between 0.1% and 0.6%",
-     "passed": true,
-     "range": [
-      0.0011088735346661248,
-      0.0037073714266568102,
-      0.006002945695689842
+     "claim": "Shares drift up around the end of the month",
+     "verdict": "open",
+     "result": "A Sharpe ratio of 0.52 in 1929 to 2005 and 0.00 since 2009. Nothing is left once a trade costs 0.19%, which most did before 1975",
+     "unit": "",
+     "digits": 2,
+     "marks": [
+      0
+     ],
+     "seen": [
+      {
+       "name": "1929 to 2005",
+       "low": 0.152884,
+       "mean": 0.51503,
+       "high": 0.877175,
+       "verdict": "holds"
+      },
+      {
+       "name": "Since 2009",
+       "low": -0.869236,
+       "mean": -0.000955184,
+       "high": 0.867325,
+       "verdict": "open"
+      }
      ]
     },
     {
-     "claim": "The default market maker earns more than its fees",
-     "result": "It lost $4,287 a fund a day, between −$4,965 and −$3,669",
-     "passed": false,
-     "range": [
-      -4965.137110246111,
-      -4286.779876110602,
-      -3669.0534094923314
-     ]
-    },
-    {
-     "claim": "Before fees, the default maker earns the spread it quotes",
-     "result": "It lost $2,114 a fund a day, between −$2,546 and −$1,726",
-     "passed": false,
-     "range": [
-      -2546.4267414384144,
-      -2113.621035631966,
-      -1725.721125815314
-     ]
-    },
-    {
-     "claim": "Standing down when stress is likely improves the maker",
-     "result": "A difference of $91 a fund a day, between $39 and $151",
-     "passed": true,
-     "range": [
-      38.88508610372081,
-      90.89732301001459,
-      150.94231576090283
-     ]
-    },
-    {
-     "claim": "Market-maker settings that did best on the explored days beat the defaults",
-     "result": "A difference of $3,429 a fund a day, between $2,917 and $3,983",
-     "passed": true,
-     "range": [
-      2917.1273866998895,
-      3429.4626409119264,
-      3983.1027276680566
-     ]
-    },
-    {
-     "claim": "Those settings earn more than their fees (risk aversion 0.1, 1 lot)",
-     "result": "It lost $857 a fund a day, between −$990 and −$735",
-     "passed": false,
-     "range": [
-      -990.1383486092908,
-      -857.3172351986758,
-      -735.0302964960304
+     "claim": "Leaving shares after a cluster of large moves adds return",
+     "verdict": "open",
+     "result": "Its best version had a Sharpe ratio of −0.08 in 1929 to 2005 and 0.45 since 2009",
+     "unit": "",
+     "digits": 2,
+     "marks": [
+      0
+     ],
+     "seen": [
+      {
+       "name": "1929 to 2005",
+       "low": -0.436348,
+       "mean": -0.0846677,
+       "high": 0.267013,
+       "verdict": "open"
+      },
+      {
+       "name": "Since 2009",
+       "low": -0.422389,
+       "mean": 0.445891,
+       "high": 1.31417,
+       "verdict": "open"
+      }
      ]
     }
    ]
   },
   {
-   "title": "What SPY options really cost to trade",
-   "data": "The best quotes of every US options exchange on one day, 5 February 2024: 18 calls and puts for the 12 choices the app offers. The app's practice orders have charged SPY options what this day showed since",
+   "title": "What options cost to trade",
+   "data": "SPY on 3 January and 5 February 2024, 31 other stocks and funds on 3 January 2024, and AAPL on 1 October 2026. For the contracts the app offers, one at a time",
    "rows": [
     {
      "claim": "Practice orders charge at least the real spread on SPY options",
-     "result": "For 10 of 12 choices. At worst they charged 22 cents where the real spread was 28 cents, but for 12 of 18 contracts more than twice the real one",
-     "passed": false,
-     "range": null
+     "verdict": "false",
+     "result": "Not at first: 2 of 12 choices really cost more on the first day. With new spreads, 3 of 24 contracts still did on the second. Wider ones now cover all 42 contracts of both days, and no third has been tested",
+     "unit": "",
+     "digits": 0,
+     "marks": [
+      0
+     ],
+     "seen": []
     },
     {
      "claim": "Acting on a short signal costs more with SPY options than with the same exposure in shares",
-     "result": "For 12 of 12 choices, and typically 3.8 times as much: $7.20 in and out against $2.15",
-     "passed": true,
-     "range": null
-    }
-   ]
-  },
-  {
-   "title": "What options on other stocks cost to trade",
-   "data": "Quotes sampled by ORATS for 744 calls and puts on 31 stocks and funds near the close of 3 January 2024, and for AAPL's all through 1 October 2026. ORATS does not say which exchanges they cover, but SPY's agree with the national best quotes above. The app's practice orders now charge what those days showed, and for AAPL the wider of the two, which the plan had not foreseen",
-   "rows": [
+     "verdict": "holds",
+     "result": "For all 42 contracts on two days, typically 3.5 to 3.8 times as much: $7.20 in and out against $2.14. For ten contracts it was 4.4 to 4.7 times",
+     "unit": "",
+     "digits": 0,
+     "marks": [
+      0
+     ],
+     "seen": []
+    },
     {
      "claim": "Practice orders charge at least the real spread on other stocks' options",
-     "result": "For 44% of them. The typical real spread was 10 cents, 2.8% of the price",
-     "passed": false,
-     "range": null
+     "verdict": "false",
+     "result": "For 44% of them in 2024 and 12% of AAPL's in 2026. Each stock now has its own",
+     "unit": "",
+     "digits": 0,
+     "marks": [
+      0
+     ],
+     "seen": []
     },
     {
      "claim": "On other stocks too, acting on a short signal costs more with options than with shares",
-     "result": "For 99.6% of them, and typically 4.5 times as much: $12.20 in and out against $2.26",
-     "passed": true,
-     "range": null
+     "verdict": "holds",
+     "result": "For 99.6% of them in 2024, typically 4.5 times as much, and for all of AAPL's in 2026",
+     "unit": "",
+     "digits": 0,
+     "marks": [
+      0
+     ],
+     "seen": []
     },
     {
      "claim": "The spreads measured in January 2024 still cover AAPL's options in October 2026",
-     "result": "For 3 of 24 contracts. AAPL's typical spread was 30 cents, 3.0% of the price, against 1.1% in 2024",
-     "passed": false,
-     "range": null
+     "verdict": "false",
+     "result": "For 3 of 24 contracts. AAPL now has the wider spreads of 2026",
+     "unit": "",
+     "digits": 0,
+     "marks": [
+      0
+     ],
+     "seen": []
     }
    ]
   },
   {
    "title": "Paper trades on live crypto prices",
-   "data": "Eight pairs on Kraken, 01:20 to 08:22 New York time on 22 December 2026",
+   "data": "Eight pairs on Kraken in two sessions, New York time: 22 December 2026, 01:20 to 08:20, and 09:48 to 11:48",
    "rows": [
     {
      "claim": "More money waiting to buy than to sell in the ten best prices means the price rises over the next 5 seconds",
-     "result": "It explains 2.7% of the moves, between 2.3% and 3.1%",
-     "passed": true,
-     "range": [
-      0.023179115620990152,
-      0.02733815447731242,
-      0.031095276435678568
+     "verdict": "open",
+     "result": "It explained 2.1% to 2.7% of the moves",
+     "unit": "%",
+     "digits": 1,
+     "marks": [
+      0
+     ],
+     "seen": [
+      {
+       "name": "22 December 2026, 01:20 to 08:20",
+       "low": 1.79651,
+       "mean": 2.73124,
+       "high": 3.66596,
+       "verdict": "holds"
+      },
+      {
+       "name": "22 December 2026, 09:48 to 11:48",
+       "low": -3.77648,
+       "mean": 2.08115,
+       "high": 7.93878,
+       "verdict": "open"
+      }
      ]
     },
     {
      "claim": "Trading on that pressure pays before fees",
-     "result": "0.005% lost on each of 8,489 paper trades",
-     "passed": false,
-     "range": [
-      -0.5322595470004854,
-      -0.4566335257391916,
-      -0.3814819664673903
+     "verdict": "open",
+     "result": "Lost 0.005% to 0.009% on each of 8,489 and 2,079 paper trades",
+     "unit": "%",
+     "digits": 3,
+     "marks": [
+      0
+     ],
+     "seen": [
+      {
+       "name": "22 December 2026, 01:20 to 08:20",
+       "low": -0.0064195,
+       "mean": -0.00456634,
+       "high": -0.00271317,
+       "verdict": "false"
+      },
+      {
+       "name": "22 December 2026, 09:48 to 11:48",
+       "low": -0.0230847,
+       "mean": -0.00872934,
+       "high": 0.00562604,
+       "verdict": "open"
+      }
      ]
     },
     {
      "claim": "Trading on that pressure pays after fees",
-     "result": "1.605% lost on each of 8,489 paper trades",
-     "passed": false,
-     "range": [
-      -160.53225954700028,
-      -160.45663352573902,
-      -160.38148196646725
+     "verdict": "false",
+     "result": "Lost 1.605% to 1.609% on each of 8,489 and 2,079 paper trades",
+     "unit": "%",
+     "digits": 3,
+     "marks": [
+      0
+     ],
+     "seen": [
+      {
+       "name": "22 December 2026, 01:20 to 08:20",
+       "low": -1.60642,
+       "mean": -1.60457,
+       "high": -1.60271,
+       "verdict": "false"
+      },
+      {
+       "name": "22 December 2026, 09:48 to 11:48",
+       "low": -1.62308,
+       "mean": -1.60873,
+       "high": -1.59437,
+       "verdict": "false"
+      }
      ]
     },
     {
      "claim": "A Canadian-dollar price that has fallen behind its US-dollar price, against their ten-minute norm, catches up over the next 30 seconds",
-     "result": "It explains 5.4% of the moves, between 0.3% and 10.9%",
-     "passed": true,
-     "range": [
-      0.0033561235655869127,
-      0.05433072485759798,
-      0.1088589723073681
+     "verdict": "open",
+     "result": "It explained 2.8% to 5.5% of the moves",
+     "unit": "%",
+     "digits": 1,
+     "marks": [
+      0
+     ],
+     "seen": [
+      {
+       "name": "22 December 2026, 01:20 to 08:20",
+       "low": -7.73805,
+       "mean": 5.45279,
+       "high": 18.6436,
+       "verdict": "open"
+      },
+      {
+       "name": "22 December 2026, 09:48 to 11:48",
+       "low": -10.9046,
+       "mean": 2.79772,
+       "high": 16.5,
+       "verdict": "open"
+      }
      ]
     },
     {
      "claim": "Trading that catch-up pays before fees",
-     "result": "0.033% lost on each of 209 paper trades",
-     "passed": false,
-     "range": [
-      -5.405589874042036,
-      -3.3386124401913873,
-      -1.639030912746364
+     "verdict": "open",
+     "result": "Lost 0.033% to 0.083% on each of 209 and 33 paper trades",
+     "unit": "%",
+     "digits": 3,
+     "marks": [
+      0
+     ],
+     "seen": [
+      {
+       "name": "22 December 2026, 01:20 to 08:20",
+       "low": -0.0787804,
+       "mean": -0.0333861,
+       "high": 0.0120081,
+       "verdict": "open"
+      },
+      {
+       "name": "22 December 2026, 09:48 to 11:48",
+       "low": -0.469463,
+       "mean": -0.0830894,
+       "high": 0.303285,
+       "verdict": "open"
+      }
      ]
     },
     {
      "claim": "Trading that catch-up pays after fees",
-     "result": "1.633% lost on each of 209 paper trades",
-     "passed": false,
-     "range": [
-      -165.40558987404205,
-      -163.3386124401914,
-      -161.63903091274636
-     ]
-    }
-   ]
-  },
-  {
-   "title": "Daily ideas on prices from before the first study",
-   "data": "US shares, industries, Treasuries and currencies, 1929 to 2005, after costs of 0.03% a trade. Trading cost many times that before 1975, so this tests the ideas and not what anyone earned",
-   "rows": [
-    {
-     "claim": "Funds and markets keep moving the way they have moved for 3 to 12 months",
-     "result": "6 of 6 versions passed. Best Sharpe 0.67, against 0.39 since 2009",
-     "passed": true,
-     "range": [
-      0.4610264931014659,
-      0.6734246309556503,
-      0.8858227688098347
-     ]
-    },
-    {
-     "claim": "Sectors that lagged for 1 to 10 days bounce back",
-     "result": "0 of 3 versions passed. Best Sharpe −1.79, against −1.12 since 2009",
-     "passed": false,
-     "range": [
-      -1.9992512501698776,
-      -1.7919216613796447,
-      -1.5845920725894118
-     ]
-    },
-    {
-     "claim": "Sectors that led for 6 to 12 months keep leading",
-     "result": "0 of 2 versions passed. Best Sharpe 0.27, against −0.04 since 2009",
-     "passed": false,
-     "range": [
-      0.046870472348436804,
-      0.2695867983594009,
-      0.492303124370365
-     ]
-    },
-    {
-     "claim": "Leaving shares when the model sees stress adds return",
-     "result": "0 of 3 versions passed. Best Sharpe −0.04, against 0.58 since 2009",
-     "passed": false,
-     "range": [
-      -0.23586634103133333,
-      -0.04337591039752606,
-      0.14911452023628122
-     ]
-    },
-    {
-     "claim": "Holding fewer shares when volatility is high adds return",
-     "result": "0 of 2 versions passed. Best Sharpe −0.11, against 0.32 since 2009",
-     "passed": false,
-     "range": [
-      -0.3061371676343906,
-      -0.1108956024751226,
-      0.08434596268414542
-     ]
-    },
-    {
-     "claim": "Shares drift up around the end of the month",
-     "result": "Sharpe 0.52, against 0.00 since 2009",
-     "passed": true,
-     "range": [
-      0.32225146682587935,
-      0.5150297413970396,
-      0.7078080159681999
-     ]
-    },
-    {
-     "claim": "Leaving shares after a cluster of large moves adds return",
-     "result": "0 of 2 versions passed. Best Sharpe −0.08, against 0.45 since 2009",
-     "passed": false,
-     "range": [
-      -0.27187518891095996,
-      -0.08466774886254005,
-      0.10253969118587987
+     "verdict": "false",
+     "result": "Lost 1.633% to 1.683% on each of 209 and 33 paper trades",
+     "unit": "%",
+     "digits": 3,
+     "marks": [
+      0
+     ],
+     "seen": [
+      {
+       "name": "22 December 2026, 01:20 to 08:20",
+       "low": -1.67878,
+       "mean": -1.63339,
+       "high": -1.58799,
+       "verdict": "false"
+      },
+      {
+       "name": "22 December 2026, 09:48 to 11:48",
+       "low": -2.06946,
+       "mean": -1.68309,
+       "high": -1.29672,
+       "verdict": "false"
+      }
      ]
     }
    ]
   },
   {
    "title": "Signals scraped from the web",
-   "data": "Readers of nine Wikipedia articles since 2015, and futures positions published by the CFTC since 2006, against next week's returns",
+   "data": "Readers of nine Wikipedia articles, and futures positions published by the CFTC, against next week's returns",
    "rows": [
     {
      "claim": "US shares do worse in the week after more people read about recessions and crashes",
+     "verdict": "open",
      "result": "0.04% a week better after the signal, well within luck",
-     "passed": false,
-     "range": [
-      -0.2784480300320804,
-      0.036036318106943764,
-      0.3505206662459679
+     "unit": "%",
+     "digits": 2,
+     "marks": [
+      0
+     ],
+     "seen": [
+      {
+       "name": "Since 2015",
+       "low": -0.554697,
+       "mean": 0.0360363,
+       "high": 0.62677,
+       "verdict": "open"
+      }
      ]
     },
     {
      "claim": "US shares do worse in the week after more people read about the stock market",
+     "verdict": "open",
      "result": "0.14% a week worse after the signal, well within luck",
-     "passed": false,
-     "range": [
-      -0.47882689226797553,
-      -0.13886940435025463,
-      0.20108808356746627
+     "unit": "%",
+     "digits": 2,
+     "marks": [
+      0
+     ],
+     "seen": [
+      {
+       "name": "Since 2015",
+       "low": -0.777452,
+       "mean": -0.138869,
+       "high": 0.499713,
+       "verdict": "open"
+      }
      ]
     },
     {
      "claim": "US shares do better while asset managers hold unusually many S&P 500 futures",
+     "verdict": "open",
      "result": "0.07% a week worse after the signal, well within luck",
-     "passed": false,
-     "range": [
-      -0.3292987685628043,
-      -0.07364553023497218,
-      0.18200770809286
+     "unit": "%",
+     "digits": 2,
+     "marks": [
+      0
+     ],
+     "seen": [
+      {
+       "name": "Since 2006",
+       "low": -0.55387,
+       "mean": -0.0736455,
+       "high": 0.406578,
+       "verdict": "open"
+      }
      ]
     },
     {
      "claim": "US shares do worse while hedge funds hold unusually many S&P 500 futures",
+     "verdict": "open",
      "result": "0.11% a week better after the signal, well within luck",
-     "passed": false,
-     "range": [
-      -0.15058687984760988,
-      0.10798547395412272,
-      0.3665578277558553
+     "unit": "%",
+     "digits": 2,
+     "marks": [
+      0
+     ],
+     "seen": [
+      {
+       "name": "Since 2006",
+       "low": -0.377722,
+       "mean": 0.107985,
+       "high": 0.593693,
+       "verdict": "open"
+      }
      ]
     },
     {
      "claim": "The Canadian dollar, euro and yen do worse while hedge funds hold unusually many of them",
+     "verdict": "open",
      "result": "0.04% a week worse after the signal, well within luck",
-     "passed": false,
-     "range": [
-      -0.10760943509056003,
-      -0.03594683409833976,
-      0.035715766893880514
+     "unit": "%",
+     "digits": 2,
+     "marks": [
+      0
+     ],
+     "seen": [
+      {
+       "name": "Since 2006",
+       "low": -0.170559,
+       "mean": -0.0359468,
+       "high": 0.0986656,
+       "verdict": "open"
+      }
      ]
     },
     {
      "claim": "10-year Treasuries do worse while hedge funds hold unusually many of their futures",
+     "verdict": "open",
      "result": "0.09% a week worse after the signal, well within luck",
-     "passed": false,
-     "range": [
-      -0.20425974418267426,
-      -0.08944735108109754,
-      0.025365042020479178
+     "unit": "%",
+     "digits": 2,
+     "marks": [
+      0
+     ],
+     "seen": [
+      {
+       "name": "Since 2006",
+       "low": -0.305113,
+       "mean": -0.0894474,
+       "high": 0.126218,
+       "verdict": "open"
+      }
      ]
     }
    ]
   }
  ],
- "ideas": {
-  "T63G": {
-   "sharpe": 0.6698276236003299,
-   "low": 0.4426594969157119,
-   "high": 0.9047071486573995,
-   "passes": true
+ "tiles": [
+  {
+   "verdict": "open",
+   "text": "On recorded days a half hour lost more than its 2.5% line 1.6% to 2.3% of the time."
   },
-  "T63S": {
-   "sharpe": 0.6734246309556503,
-   "low": 0.43630864383442985,
-   "high": 0.9061959426843947,
-   "passes": true
+  {
+   "verdict": "open",
+   "text": "On recorded days its band held 94% to 95% of the moves, but it knew their size no better than a plain average of the last half hour."
   },
-  "T126G": {
-   "sharpe": 0.5543464582867383,
-   "low": 0.2964438005373805,
-   "high": 0.8273901069698519,
-   "passes": true
+  {
+   "verdict": "open",
+   "text": "On recorded days prices moved 1.7 to 4.9 times as much as usual after an alarm, but the last minute's moves told as much."
   },
-  "T126S": {
-   "sharpe": 0.5854986308419015,
-   "low": 0.3285374829007955,
-   "high": 0.8365439115444586,
-   "passes": true
+  {
+   "verdict": "open",
+   "text": "On recorded days it knew how busy the next second would be no better than the average of the last five minutes."
   },
-  "T252G": {
-   "sharpe": 0.5799325896120155,
-   "low": 0.33479190426316674,
-   "high": 0.840722889635402,
-   "passes": true
+  {
+   "verdict": "open",
+   "text": "On recorded days its range held what the maker's later fills earned only 50% to 80% of the time."
   },
-  "T252S": {
-   "sharpe": 0.5729941578639566,
-   "low": 0.34014054080211414,
-   "high": 0.8229343584574289,
-   "passes": true
+  {
+   "verdict": "open",
+   "text": "On recorded days it was 14% closer to the mid price than the last trade at the best national prices, and 8% further away on Nasdaq."
   },
-  "R1": {
-   "sharpe": -2.8710249769412495,
-   "low": -3.1840064208440535,
-   "high": -2.5860895993879547,
-   "passes": false
+  {
+   "verdict": "open",
+   "text": "On recorded days it said little about how far the next orders would move the price."
   },
-  "R5": {
-   "sharpe": -2.0046395577226916,
-   "low": -2.2461515356561,
-   "high": -1.6971935867085797,
-   "passes": false
+  {
+   "verdict": "holds",
+   "text": "On recorded days it explained 62% to 71% of the move in the same ten seconds and almost nothing of the next ten."
   },
-  "R10": {
-   "sharpe": -1.7919216613796447,
-   "low": -2.0566392444005777,
-   "high": -1.5113139022242112,
-   "passes": false
+  {
+   "verdict": "false",
+   "text": "On recorded days the maker lost money everywhere, before fees too."
   },
-  "S126": {
-   "sharpe": 0.04298756145011228,
-   "low": -0.24014350445632884,
-   "high": 0.3056821987969539,
-   "passes": false
-  },
-  "S252": {
-   "sharpe": 0.2695867983594009,
-   "low": -0.001621706426076141,
-   "high": 0.5576490211052129,
-   "passes": false
-  },
-  "G30": {
-   "sharpe": -0.04337591039752606,
-   "low": -0.2681070649383694,
-   "high": 0.18628564907537037,
-   "passes": false
-  },
-  "G50": {
-   "sharpe": -0.08880898657433815,
-   "low": -0.32346004051120314,
-   "high": 0.14972003050718455,
-   "passes": false
-  },
-  "G70": {
-   "sharpe": -0.1798463130781783,
-   "low": -0.39809365701653066,
-   "high": 0.04645949112828127,
-   "passes": false
-  },
-  "VG": {
-   "sharpe": -0.1376288846325123,
-   "low": -0.34867125042931624,
-   "high": 0.07012525095458948,
-   "passes": false
-  },
-  "VS": {
-   "sharpe": -0.1108956024751226,
-   "low": -0.33503283016571145,
-   "high": 0.12894933713882575,
-   "passes": false
-  },
-  "M1": {
-   "sharpe": 0.5150297413970396,
-   "low": 0.3083512890030206,
-   "high": 0.7448373273666936,
-   "passes": true
-  },
-  "H80": {
-   "sharpe": -0.09436804692877548,
-   "low": -0.303292936132348,
-   "high": 0.12997792548528994,
-   "passes": false
-  },
-  "H90": {
-   "sharpe": -0.08466774886254005,
-   "low": -0.3078132494956779,
-   "high": 0.12466256910410597,
-   "passes": false
+  {
+   "verdict": "open",
+   "text": "On recorded days 95% to 98% of its sales cost about what the plan expected, within two margins."
+  }
+ ],
+ "tuned": {
+  "gamma": 0.1,
+  "lots": 1,
+  "text": "The most cautious settings did best on recorded days. They lost $168 to $834 a fund a day, and the defaults $605 to $4,241"
+ },
+ "waiting": {
+  "all": [
+   0.14571377331420374,
+   0.18974175035868004
+  ],
+  "number": 17,
+  "funds": {
+   "EFA": {
+    "saved": 0.1913109756097561,
+    "low": 0.0875586820238987,
+    "high": 0.2950632691956135
+   },
+   "EWA": {
+    "saved": 0.1836890243902439,
+    "low": 0.13731257069536668,
+    "high": 0.23006547808512112
+   },
+   "EEM": {
+    "saved": 0.1913109756097561,
+    "low": 0.09622682152030274,
+    "high": 0.28639512969920944
+   },
+   "IEF": {
+    "saved": 0.15929878048780488,
+    "low": 0.09409196212399515,
+    "high": 0.2245055988516146
+   },
+   "LQD": {
+    "saved": 0.1676829268292683,
+    "low": 0.11077579310542932,
+    "high": 0.2245900605531073
+   },
+   "TLT": {
+    "saved": 0.19740853658536586,
+    "low": 0.11102653172645115,
+    "high": 0.28379054144428056
+   },
+   "XLE": {
+    "saved": 0.23780487804878048,
+    "low": 0.14524103447185843,
+    "high": 0.3303687216257025
+   },
+   "XLB": {
+    "saved": 0.30564024390243905,
+    "low": 0.22669736857571587,
+    "high": 0.3845831192291622
+   },
+   "XLF": {
+    "saved": 0.33689024390243905,
+    "low": 0.26564513441576276,
+    "high": 0.40813535338911533
+   },
+   "XLP": {
+    "saved": 0.22713414634146342,
+    "low": 0.1491215710171506,
+    "high": 0.3051467216657763
+   },
+   "XLU": {
+    "saved": 0.27439024390243905,
+    "low": 0.19966622838015602,
+    "high": 0.3491142594247221
+   },
+   "SLV": {
+    "saved": 0.14634146341463414,
+    "low": 0.04338205527841564,
+    "high": 0.24930087155085262
+   },
+   "EWC": {
+    "saved": 0.25685975609756095,
+    "low": 0.1990061957568283,
+    "high": 0.3147133164382936
+   },
+   "DBC": {
+    "saved": 0.1402439024390244,
+    "low": 0.08247883057960828,
+    "high": 0.19800897429844053
+   },
+   "XLY": {
+    "saved": 0.06097560975609756,
+    "low": -0.033953206661430924,
+    "high": 0.15590442617362604
+   },
+   "XLV": {
+    "saved": 0.1760670731707317,
+    "low": 0.06914008454844667,
+    "high": 0.2829940617930167
+   },
+   "IWM": {
+    "saved": -0.027439024390243903,
+    "low": -0.3677753014834594,
+    "high": 0.31289725270297153
+   },
+   "SPY": {
+    "saved": 0.24085365853658536,
+    "low": -0.21476126163763315,
+    "high": 0.6964685787108038
+   }
   }
  },
- "waiting": "On two recorded days at the best US prices it saved 0.15 cents a share, averaged over 17 funds. On SPY and IWM it saved nothing that can be measured",
+ "beside": {
+  "forecast": "On recorded days the forecast was larger than the cost of trading only 25 times, for 17 funds over 10 days.",
+  "options": "On real quotes, getting in and out typically cost 3.5 to 4.5 times as much with options as with shares."
+ },
  "years": [
   "1929",
   "2005"
- ]
+ ],
+ "ideas": {
+  "T63G": {
+   "sharpe": 0.6698276236003299,
+   "verdict": "holds",
+   "breakeven": 0.21555686872433238
+  },
+  "T63S": {
+   "sharpe": 0.6734246309556503,
+   "verdict": "holds",
+   "breakeven": 0.26977593034342173
+  },
+  "T126G": {
+   "sharpe": 0.5543464582867383,
+   "verdict": "holds",
+   "breakeven": 0.2273488673134629
+  },
+  "T126S": {
+   "sharpe": 0.5854986308419015,
+   "verdict": "holds",
+   "breakeven": 0.3200369950974271
+  },
+  "T252G": {
+   "sharpe": 0.5799325896120155,
+   "verdict": "holds",
+   "breakeven": 0.2785604422596655
+  },
+  "T252S": {
+   "sharpe": 0.5729941578639566,
+   "verdict": "holds",
+   "breakeven": 0.42240093257209127
+  },
+  "R1": {
+   "sharpe": -2.8710249769412495,
+   "verdict": "false",
+   "breakeven": -0.012810380020148749
+  },
+  "R5": {
+   "sharpe": -2.0046395577226916,
+   "verdict": "false",
+   "breakeven": -0.03906195369938259
+  },
+  "R10": {
+   "sharpe": -1.7919216613796447,
+   "verdict": "false",
+   "breakeven": -0.05889854829800681
+  },
+  "S126": {
+   "sharpe": 0.04298756145011228,
+   "verdict": "open",
+   "breakeven": 0.04367616971919182
+  },
+  "S252": {
+   "sharpe": 0.2695867983594009,
+   "verdict": "open",
+   "breakeven": 0.13688331705292806
+  },
+  "G30": {
+   "sharpe": -0.04337591039752606,
+   "verdict": "open",
+   "breakeven": 0.008495393371147053
+  },
+  "G50": {
+   "sharpe": -0.08880898657433815,
+   "verdict": "open",
+   "breakeven": -0.015276578264290129
+  },
+  "G70": {
+   "sharpe": -0.1798463130781783,
+   "verdict": "open",
+   "breakeven": -0.06138567291720215
+  },
+  "VG": {
+   "sharpe": -0.1376288846325123,
+   "verdict": "open",
+   "breakeven": -0.018615487977710274
+  },
+  "VS": {
+   "sharpe": -0.1108956024751226,
+   "verdict": "open",
+   "breakeven": -0.04368075586348655
+  },
+  "M1": {
+   "sharpe": 0.5150297413970396,
+   "verdict": "holds",
+   "breakeven": 0.18509370946268178
+  },
+  "H80": {
+   "sharpe": -0.09436804692877548,
+   "verdict": "open",
+   "breakeven": -0.00872278921528546
+  },
+  "H90": {
+   "sharpe": -0.08466774886254005,
+   "verdict": "open",
+   "breakeven": -0.013636105263528063
+  }
+ }
 }

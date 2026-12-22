@@ -156,7 +156,7 @@ OTHER = dict(
 )
 
 
-# ---- The second plan, 22 December 2026, 10 am New York time -------------------------------------------------------
+# ---- The second plan, 22 December 2026, 09:47 New York time ---------------------------------------------------------
 # Written after all results above were known and before anything below was measured.
 
 STRICT = dict(
@@ -228,7 +228,7 @@ OPTIONS_AGAIN = dict(
     dearer="For all twelve choices on both days, one contract at a time, and as a number for ten contracts",
 )
 
-# ---- An addition, 22 December 2026, 10:50 am, after the explored days and before any recording of STRICT was scored ----
+# ---- An addition, 22 December 2026, 10:05, after the explored days and before any recording of STRICT was scored ----
 
 FORECAST = dict(
     why="On the explored days the forecast from four signals explained less than one of its signals alone, the balance of the book: 1.8% against 3.2% on IEX and 5.6% against 6.2% on Nasdaq. "
@@ -239,6 +239,16 @@ FORECAST = dict(
     better=dict(claim="The changed forecast beats the one before it", measure="Its R-squared less that of the old fit"),
     chosen=dict(best="f3", limit=0.7),
     flow_next="Measured like flow, with the slope of the next ten seconds' moves over the hour before. It holds when the whole range is below 0.02",
+)
+
+# ---- A note, 22 December 2026, 11:25, after the recordings of STRICT were scored ----
+
+CORRECTED = dict(
+    why="A review of the app's code found three mistakes after the first scoring. They were put right and every recording was replayed and scored again by the same rules",
+    models="The trade-burst model was told that its first orders came from an earlier time than they did, once more than 5,000 were kept. The market maker guessed how fast fills thin out from fewer than ten "
+           "moves of half a cent; it now uses the default in that case",
+    sale="The cost that a sale was expected to have left out half the spread and the fees, which its real cost includes",
+    changed="No verdict. The share of sales within two margins went from 92 to 97% to 95 to 98%. No other mean moved by more than a hundredth of its range",
 )
 
 

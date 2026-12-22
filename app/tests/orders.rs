@@ -2,8 +2,8 @@
 
 use northbook::broker::{self, new_york, session};
 use northbook::daily::Daily;
-use northbook::engine::{Act, Fired, Maker, Metric, Rule};
-use northbook::feed::{self, BETTER, Link, Source, WAIT, World};
+use northbook::engine::{Act, Engine, FEE_TAKE, Fired, Maker, Metric, Rule, Ticker, WAIT, fee_sell, leans, likeliest};
+use northbook::feed::{self, Link, Source, World};
 use northbook::options;
 use northbook::orders::{Cmd, Held, Limits, News, Opt, Orders, Paper, Price, Route, Signal, State, day, now, what};
 use northbook::sim::Book;
@@ -177,6 +177,101 @@ fn fills_are_counted_once_and_beat_a_cancel() {
     let q = o.find(&k).unwrap();
     assert_eq!((q.state, q.filled, q.fees), (State::Filled, 100.0, 0.5));
     assert!((q.paid / q.filled - 20.012).abs() < 1e-9 && o.held["SPY"].n == 100.0);
+}
+
+#[test]
+fn a_damaged_record_loses_only_what_is_damaged() {
+    let dir = std::env::temp_dir().join(format!("northbook-test-record-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let f = dir.join("orders.jsonl");
+    let new = || Orders::new(Route::Tell, Limits::default(), Some(f.clone()));
+    let mut o = new();
+    let k: Vec<_> = (0..3).map(|_| o.act(&signal(100.0))).collect();
+    let text = std::fs::read(&f).unwrap();
+    let line: Vec<_> = text.split(|b| *b == b'\n').collect();
+    // The second line is noise that isn't even text, and the last was cut off when the computer went down.
+    let broken = [line[0], &[0xff, 0x00, 0xc3], line[2], &line[1][..40]].join(&b'\n');
+    std::fs::write(&f, &broken).unwrap();
+    let mut o = new();
+    let keys = |o: &Orders| o.list.iter().map(|q| q.key.clone()).collect::<Vec<_>>();
+    assert_eq!(keys(&o), [k[0].clone(), k[2].clone()]);
+    assert_eq!(hush(&mut o).unwrap(), "Part of Northbook's record of your orders was damaged, so an order may be missing here. Look in TWS for what is open. The damaged file is kept as orders.old.jsonl");
+    assert_eq!(std::fs::read(dir.join("orders.old.jsonl")).unwrap(), broken);
+    let mut o = new();
+    assert_eq!((keys(&o), o.alarm()), (vec![k[0].clone(), k[2].clone()], None), "said once");
+    // Its own names go on where IBKR has not seen them, however soon it is opened again.
+    let n = o.act(&signal(50.0));
+    assert!(!k.contains(&n), "{n}");
+    // A line that was cut off is no damage by itself, and doesn't swallow the next.
+    let mut half = std::fs::read(&f).unwrap();
+    half.extend(&line[1][..40]);
+    std::fs::write(&f, &half).unwrap();
+    let mut o = new();
+    assert_eq!((o.list.len(), o.alarm()), (3, None));
+    let n = o.act(&signal(50.0));
+    assert!(keys(&new()).contains(&n));
+    // A record that can't be opened is said, and nothing is sent without one.
+    std::fs::remove_file(&f).unwrap();
+    std::fs::create_dir(&f).unwrap();
+    let mut o = new();
+    assert!(hush(&mut o).unwrap().starts_with("Northbook can't read its record of your orders: "));
+    let (p, rx) = paper(Route::Send, Some(f.clone()));
+    o = p;
+    let k = o.act(&signal(100.0));
+    assert_eq!((state(&mut o, &k), sent(&rx)), ((State::Refused, "Northbook couldn't write its order record, so nothing was sent".into()), vec![]));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn an_order_left_in_tws_waits_for_its_own_day() {
+    let (mut o, _rx) = paper(Route::Hold, None);
+    let (t, night) = (now(), 86_400);
+    let put = |o: &mut Orders, basket: Option<(String, String)>| {
+        let k = o.add(&signal(10.0), 20.0, State::Held, basket);
+        o.find(&k).unwrap().sent = t;
+        k
+    };
+    let (alert, idea) = (put(&mut o, None), put(&mut o, Some(("R5".into(), day(t + 3 * night).to_string()))));
+    o.age(t + 2 * night);
+    let left = "It was left unsent. TWS drops it when the day ends";
+    assert_eq!((state(&mut o, &alert), state(&mut o, &idea).0), ((State::Expired, left.into()), State::Held));
+    // Sent from there after the day it was made, it is the user's own, and no minute ends it.
+    o.heard(&alert, News::Open, 0.0, 10.0);
+    assert_eq!(state(&mut o, &alert), (State::Working, "Sent from TWS".into()));
+    o.age(now() + 3_600);
+    assert_eq!(state(&mut o, &alert).0, State::Working);
+    o.age(t + 4 * night);
+    assert_eq!(state(&mut o, &idea), (State::Expired, left.into()));
+}
+
+#[test]
+fn after_a_restart_a_position_is_closed_as_before_but_never_unasked() {
+    for (route, saved, out) in [(Route::Tell, Some(Route::Send), Route::Ask), (Route::Tell, Some(Route::Hold), Route::Hold), (Route::Tell, None, Route::Tell), (Route::Practice, Some(Route::Ask), Route::Practice)] {
+        let mut o = Orders::new(route, Limits::default(), None);
+        o.spare(saved);
+        assert_eq!((o.route, o.way_out()), (route, out));
+    }
+}
+
+#[test]
+fn an_unknown_order_is_ours_only_by_its_name() {
+    let mut o = Orders::new(Route::Tell, Limits::default(), None);
+    for key in ["", "NB-", "scale-in-4", "NB-A1-2026-12-22", "NB-6fa3c1-", "XNB-6fa3c1-4"] {
+        o.stray(key, "Buy 1 SPY".into());
+        assert_eq!(o.alarm(), None, "{key}");
+    }
+    o.stray("NB-6fa3c1-4", "Buy 10 SPY".into());
+    assert_eq!(hush(&mut o).as_deref(), Some("IBKR has an order from Northbook open that is not in its record: Buy 10 SPY. Look in TWS"));
+    o.stray("NB-6fa3c1-4", "Buy 10 SPY".into());
+    assert_eq!(o.alarm(), None, "said once");
+}
+
+#[test]
+fn the_loss_limit_speaks_the_accounts_currency() {
+    let (mut o, _rx) = paper(Route::Send, None);
+    (o.pnl, o.money) = (Some(-300.0), Some("CAD".into()));
+    let k = o.act(&signal(100.0));
+    assert_eq!(state(&mut o, &k), (State::Refused, "The paper account is down C$300 today, past your C$250 limit".into()));
 }
 
 #[test]
@@ -639,8 +734,11 @@ fn what_has_stopped_being_true_is_taken_back() {
     w.heard = Instant::now() - Duration::from_secs(121);
     w.pass(5.0);
     assert_eq!(lines(&mut w.orders).len(), 1);
+    w.go_live(Source::Ib { symbol: "QQQ".into(), stand_in: false }, 2_000.0);
+    assert_eq!(lines(&mut w.orders), ["One alert waits until SPY prices are on again"]);
     w.go_live(Source::Ib { symbol: "SPY".into(), stand_in: false }, 2_000.0);
-    assert_eq!(lines(&mut w.orders), Vec::<String>::new());
+    w.quote(6.0, at(2_000.0));
+    w.orders.alarms.clear();
     // An outage matters to an alert that trades, even with nothing open.
     let mut said = |needed| {
         w.orders.link(false, false);
@@ -661,7 +759,7 @@ fn what_has_stopped_being_true_is_taken_back() {
 /// Live prices with an alert on them that trades.
 fn live_desk() -> (World, Receiver<Cmd>) {
     let (mut w, rx) = live(Route::Send);
-    w.eng.set_rules(vec![Rule { above: false, ..rule(Act::Close, 1.0)[0] }]);
+    w.eng.set_rules(vec![Rule { above: false, home: Ticker::new("SPY"), ..rule(Act::Close, 1.0)[0] }]);
     w.quote(0.0, at(2_000.0));
     (w, rx)
 }
@@ -785,7 +883,7 @@ fn a_position_that_is_gone_is_not_called_held() {
 }
 
 fn rule(act: Act, lots: f64) -> Vec<Rule> {
-    vec![Rule { on: true, metric: Metric::Price, above: true, level: 1.0, act, lots }]
+    vec![Rule { on: true, metric: Metric::Price, above: true, level: 1.0, act, lots, ..Rule::default() }]
 }
 
 #[test]
@@ -793,7 +891,7 @@ fn changing_an_alert_never_sets_off_a_trade() {
     let mut w = World::new(3, Maker::default(), vec![]);
     w.orders.route = Route::Practice;
     w.warm_up();
-    let watch = Rule { on: false, metric: Metric::Position, above: true, level: 5000.0, act: Act::Tell, lots: 1.0 };
+    let watch = Rule { on: false, metric: Metric::Position, above: true, level: 5000.0, act: Act::Tell, lots: 1.0, ..Rule::default() };
     w.eng.set_rules([rule(Act::Buy, 1.0), vec![watch]].concat());
     w.run_for(5.0);
     assert_eq!(w.orders.list.len(), 1);
@@ -834,10 +932,280 @@ fn changing_an_alert_never_sets_off_a_trade() {
     w.run_for(3.0);
     assert_eq!((w.orders.list.len(), w.over), (2, false));
     // One that only tells can be set up while it is on.
-    w.eng.change_rule(1, Rule { on: true, metric: Metric::Price, above: true, level: 1.0, act: Act::Tell, lots: 1.0 });
+    w.eng.change_rule(1, Rule { on: true, metric: Metric::Price, above: true, level: 1.0, act: Act::Tell, lots: 1.0, ..Rule::default() });
     let n = w.eng.log.iter().filter(|n| n.alert.is_some()).count();
     w.run_for(3.0);
     assert_eq!(w.eng.log.iter().filter(|n| n.alert.is_some()).count(), n + 1);
+}
+
+#[test]
+fn decimal_dust_in_a_price_makes_no_trade() {
+    // 100 times 270.03 is a hair under 27,003, so a trade at the middle of a quote once counted as a sale.
+    let dust = 100.0 * 270.03;
+    assert_ne!(dust, 27_003.0);
+    let mut w = live(Route::Tell).0;
+    w.quote(0.0, Book { pb: 100.0 * 270.02, qb: 3.0, pa: 100.0 * 270.04, qa: 3.0 });
+    w.trade(0.5, dust, 1.0);
+    assert_eq!(w.eng.signed, 0, "a trade at the middle has no side");
+    w.trade(0.6, 100.0 * 270.04, 1.0);
+    assert_eq!(w.eng.signed, 1);
+    // The maker's practice quotes stand at whole cents, and are first in line only where the market's are the same.
+    w.quote(1.0, Book { pb: dust, qb: 3.0, pa: 100.0 * 270.07, qa: 3.0 });
+    assert_eq!(w.eng.book.map(|b| (b.pb, b.pa)), Some((27_003.0, 27_007.0)));
+}
+
+/// Half an hour and more of live prices, one quote a second, so that the models are ready.
+fn half_an_hour(w: &mut World, level: f64) {
+    for t in 0..2_000 {
+        w.quote(t as f64, at(level + (t % 3) as f64));
+    }
+    assert!(w.eng.ready());
+}
+
+#[test]
+fn a_short_break_goes_on_and_a_long_one_starts_the_models_again() {
+    let (mut w, rx) = live(Route::Practice);
+    let spy = Ticker::new("SPY");
+    w.eng.set_rules([Act::Tell, Act::Buy].map(|act| Rule { home: spy, above: act == Act::Tell, ..rule(act, 1.0)[0] }).to_vec());
+    half_an_hour(&mut w, 2_000.0);
+    w.order(2.0);
+    assert!(w.eng.spent(0) && !w.eng.spent(1) && w.eng.you.q == 2.0 && w.orders.alarm().is_none());
+    let clock = w.clock0;
+    let said = |w: &World| w.eng.log.iter().map(|n| (w.clock0 + n.t, n.text.clone())).collect::<Vec<_>>();
+    // Four minutes without a quote: the same models go on, and the user hears what their alerts missed.
+    w.quote(2_240.0, at(2_001.0));
+    assert!(w.eng.ready() && w.eng.now == 2_240);
+    assert!(hush(&mut w.orders).unwrap().starts_with("No SPY prices came from "));
+    let before = said(&w);
+    // Six minutes: they start again. What is the user's goes on, at the same time of day.
+    w.quote(2_600.0, at(2_002.0));
+    assert_eq!((w.eng.ready(), w.eng.now, w.clock0), (false, 0, clock + 2_600.0));
+    assert!(hush(&mut w.orders).unwrap().ends_with("so your alerts saw nothing of that time"));
+    let after = said(&w);
+    assert_eq!(after[..before.len()], before[..]);
+    assert_eq!(after.last().unwrap().1, "The models start again, because prices were away for a while");
+    assert!(w.eng.spent(0) && !w.eng.spent(1) && w.eng.you.q == 2.0 && w.eng.you.fills.len() == 1);
+    for t in 2_601..4_600 {
+        w.quote(t as f64, at(2_000.0 + (t % 3) as f64));
+    }
+    assert!(w.eng.ready() && w.orders.alarm().is_none() && w.eng.log.iter().filter(|n| n.alert.is_some()).count() == 1 && sent(&rx).is_empty());
+    // Nothing is said of a break that nobody's alert was watching in.
+    w.eng.set_rules(vec![]);
+    w.quote(6_000.0, at(2_002.0));
+    assert_eq!((w.eng.now, w.orders.alarm()), (0, None));
+}
+
+#[test]
+fn the_models_start_again_when_the_market_opens() {
+    let mut w = live(Route::Tell).0;
+    w.eng.set_rules(rule(Act::Tell, 1.0));
+    w.shut = true;
+    half_an_hour(&mut w, 2_000.0);
+    // Through a quiet night the engine stands still, and nobody is told that no prices come.
+    w.heard = Instant::now() - Duration::from_secs(1_000);
+    w.pass(3_000.0);
+    w.pass(50_000.0);
+    assert_eq!(w.eng.now, 1_999);
+    let clock = w.clock0;
+    w.shut = false;
+    w.quote(50_001.0, at(2_050.0));
+    assert_eq!((w.eng.ready(), w.eng.now, w.clock0, w.orders.alarm()), (false, 0, clock + 50_001.0, None), "a closed market is no break");
+    assert_eq!(w.eng.log.iter().filter(|n| n.text == "The market opened, so the models start again").count(), 1);
+    // The same when prices came right up to the bell.
+    let mut w = live(Route::Tell).0;
+    w.shut = true;
+    half_an_hour(&mut w, 2_000.0);
+    w.shut = false;
+    w.quote(2_000.0, at(2_001.0));
+    assert_eq!((w.eng.ready(), w.eng.now), (false, 0));
+}
+
+#[test]
+fn connecting_the_same_stock_again_goes_on_with_the_day() {
+    let mut w = live(Route::Practice).0;
+    half_an_hour(&mut w, 2_000.0);
+    w.order(3.0);
+    let (clock, said) = (w.clock0, w.eng.log.len());
+    let spy = Source::Ib { symbol: "SPY".into(), stand_in: false };
+    w.disconnect();
+    w.go_live(spy.clone(), 2_003.0);
+    // The new connection counts its seconds from zero.
+    for t in 0..10 {
+        w.quote(t as f64, at(2_003.0));
+    }
+    assert!(w.eng.ready() && (2_005..2_015).contains(&w.eng.now) && w.eng.you.q == 3.0 && w.eng.log.len() == said, "{}", w.eng.now);
+    assert_eq!(w.clock0, clock, "feed.rs sets it from the computer's clock");
+    // After a long break the models don't wait for a quote before they start again.
+    let pace = std::mem::replace(&mut w.pace, 1e6);
+    std::thread::sleep(Duration::from_millis(2));
+    w.go_live(spy.clone(), 2_003.0);
+    assert_eq!((w.eng.ready(), w.eng.now, w.eng.you.q), (false, 0, 3.0));
+    w.pace = pace;
+    // Another stock is another day.
+    w.go_live(Source::Ib { symbol: "QQQ".into(), stand_in: false }, 2_003.0);
+    assert!(!w.eng.ready() && w.eng.now == 0 && w.eng.you.q == 0.0);
+}
+
+#[test]
+fn an_alert_that_fired_stays_so_while_other_prices_are_on() {
+    let (mut w, rx) = live(Route::Send);
+    let stop = Rule { above: false, level: 19.5, home: Ticker::new("SPY"), ..rule(Act::Close, 1.0)[0] };
+    w.eng.set_rules(vec![stop]);
+    w.quote(0.0, at(2_000.0));
+    w.quote(1.0, at(1_940.0));
+    w.pass(2.0);
+    assert_eq!((sent(&rx).len(), w.fired()), (1, vec![true]));
+    // The simulator, then another stock below the same limit. The alert is for neither.
+    w.new_day(5);
+    w.warm_up();
+    assert_eq!((w.fired(), w.eng.rules[0].on, w.eng.waits(&w.eng.rules[0])), (vec![true], true, Some("its own prices")));
+    w.go_live(Source::Ib { symbol: "QQQ".into(), stand_in: false }, 1_000.0);
+    w.quote(0.0, at(1_000.0));
+    w.pass(9.0);
+    assert!(w.eng.elsewhere(&w.eng.rules[0]) && sent(&rx).is_empty() && !w.trades());
+    // Back below its limit it doesn't sell a second time, and once it has been above for a minute it can again.
+    w.go_live(Source::Ib { symbol: "SPY".into(), stand_in: false }, 1_940.0);
+    w.quote(0.0, at(1_940.0));
+    w.pass(90.0);
+    assert!(sent(&rx).is_empty() && w.eng.spent(0) && w.trades());
+    w.quote(91.0, at(2_000.0));
+    w.pass(160.0);
+    assert_eq!(w.fired(), [false]);
+}
+
+#[test]
+fn an_alert_keeps_its_stock_until_it_is_moved() {
+    let mut w = live(Route::Tell).0;
+    let [spy, qqq] = ["SPY", "QQQ"].map(Ticker::new);
+    let below = Rule { above: false, level: 19.5, home: spy, ..rule(Act::Tell, 1.0)[0] };
+    w.eng.set_rules(vec![below, Rule { metric: Metric::Stress, above: true, level: -1.0, home: Ticker::ANY, ..below }]);
+    half_an_hour(&mut w, 1_900.0);
+    assert!(w.eng.spent(0) && w.eng.spent(1));
+    // An alert on the models is for whatever is on, so another stock can set it off again.
+    w.go_live(Source::Ib { symbol: "QQQ".into(), stand_in: false }, 1_800.0);
+    w.quote(0.0, at(1_800.0));
+    assert!(w.eng.spent(0) && !w.eng.spent(1));
+    // Changing one that belongs to a stock doesn't move it. Moving it past its limit there doesn't set it off.
+    w.eng.change_rule(0, Rule { level: 19.0, ..below });
+    assert_eq!((w.eng.rules[0].home, w.eng.elsewhere(&w.eng.rules[0])), (spy, true));
+    w.pass(120.0);
+    w.eng.adopt(0);
+    assert_eq!((w.eng.rules[0].home, w.eng.spent(0)), (qqq, true));
+    w.pass(121.0);
+    assert!(w.eng.log.iter().all(|n| n.alert.is_none()));
+}
+
+#[test]
+fn what_an_alert_says_is_true() {
+    let mut w = live(Route::Tell).0;
+    w.eng.set_rules(vec![Rule { level: 20.0, ..rule(Act::Pause, 1.0)[0] }]);
+    w.quote(0.0, at(1_990.0));
+    w.pass(1.0);
+    w.quote(1.5, Book { pb: 2_000.0, qb: 3.0, pa: 2_000.8, qa: 3.0 });
+    w.pass(3.0);
+    // Nobody can pause the real market, and "$20.00, above your $20.00 limit" would make no sense.
+    assert_eq!(w.eng.log.iter().filter(|n| n.alert.is_some()).map(|n| n.text.as_str()).collect::<Vec<_>>(), ["Price is $20.004, above your $20.000 limit"]);
+    assert!(!w.eng.pause);
+}
+
+#[test]
+fn what_needs_a_price_knows_whether_it_has_one() {
+    let mut w = live(Route::Tell).0;
+    half_an_hour(&mut w, 2_000.0);
+    // Practice fills at the price of now, so an old one will not do.
+    assert!(w.tradable());
+    w.heard = Instant::now() - Duration::from_secs(31);
+    assert!(!w.tradable());
+    w.quote(2_000.0, at(2_000.0));
+    assert!(w.tradable());
+    // The computer may sleep when nothing watches the market, and when the market is closed.
+    assert!(!w.needed());
+    w.eng.set_rules(rule(Act::Tell, 1.0));
+    assert!(w.needed());
+    w.shut = true;
+    assert!(!w.needed());
+    w.shut = false;
+    w.eng.set_rules(vec![Rule { home: Ticker::new("QQQ"), ..rule(Act::Tell, 1.0)[0] }]);
+    assert!(!w.needed());
+    w.eng.set_rules(rule(Act::Tell, 1.0));
+    w.disconnect();
+    assert!(!w.needed() && !w.tradable());
+}
+
+#[test]
+fn the_models_know_what_they_have_seen() {
+    // A busy stock has more trades in 25 minutes than are kept, so those cover less time. Its rate is still 20 a second.
+    let mut e = Engine::new(Maker::default(), vec![], 2_000.0);
+    for t in 0..2_000 {
+        e.quote(t as f64, at(2_000.0));
+        for k in 0..20 {
+            e.trade(t as f64 + 0.025 + 0.05 * k as f64, if k % 2 == 0 { 2_001.0 } else { 1_999.0 }, 1.0);
+        }
+    }
+    let h = e.hawkes.as_ref().unwrap();
+    let rate = (h.mu[0] + h.mu[1]) / (1.0 - h.branching());
+    assert!((rate - 20.0).abs() < 1.0, "{rate}");
+    // Quotes away from the best price are hardly ever reached where it hardly ever moves.
+    for moves in [0, 5] {
+        let mut e = Engine::new(Maker::default(), vec![], 2_000.0);
+        for t in 0..2_000 {
+            e.quote(t as f64, at(2_000.0 + (t / 300).min(moves) as f64));
+        }
+        e.advance(2_000.0);
+        assert!(e.ready());
+        assert_eq!(e.k, 4.0, "{moves}");
+        // What a sale is expected to cost has half the spread and the fees in it.
+        let s = e.sale.as_ref().unwrap();
+        assert!(((s.expect - s.plan.cost) / s.x - (1.0 + FEE_TAKE + fee_sell(2_000.0))).abs() < 1e-9, "{} {}", s.expect, s.plan.cost);
+    }
+    // What was said of the past stays as it was said.
+    let mut w = World::new(7, Maker::default(), vec![]);
+    w.warm_up();
+    let was = w.eng.reg.clone();
+    w.run_for(1_500.0);
+    assert!(was.len() > 20 && w.eng.reg.len() > was.len() + 20);
+    assert_eq!(w.eng.reg[..was.len() - 1], was[..was.len() - 1]);
+    // Two states as likely as each other are the calmer one, whatever the last digit says.
+    assert_eq!([[0.4, 0.4 + 1e-12, 0.2], [0.3, 0.5, 0.2], [0.0, 0.5, 0.5]].map(|p| likeliest(&p)), [0, 1, 1]);
+}
+
+#[test]
+fn a_day_that_is_over_can_be_played_again() {
+    let f = tape("again.nbt", 60);
+    let mut w = World::new(1, Maker::default(), rule(Act::Tell, 1.0));
+    w.replay(Tape::open(&f).unwrap());
+    w.run_for(100.0);
+    let (day, last) = (w.src.clone(), w.eng.mid());
+    assert!(w.over && w.eng.now > 50);
+    w.play_again();
+    assert!(!w.over && w.eng.now == 0 && w.src == day && w.eng.rules.len() == 1);
+    w.run_for(100.0);
+    assert_eq!((w.over, w.eng.mid()), (true, last));
+    let _ = std::fs::remove_file(&f);
+    // The simulator makes the same day of the same number.
+    let mut w = World::new(7, Maker::default(), vec![]);
+    w.warm_up();
+    w.run_for(600.0);
+    let first = (w.eng.now, w.eng.mid());
+    w.play_again();
+    w.warm_up();
+    w.run_for(600.0);
+    assert_eq!((w.eng.now, w.eng.mid()), first);
+}
+
+#[test]
+fn two_practice_orders_that_cancel_out_are_not_left_open() {
+    let mut w = World::new(3, Maker::default(), vec![]);
+    w.orders.route = Route::Practice;
+    w.warm_up();
+    w.eng.set_rules([rule(Act::Buy, 1.0), rule(Act::Sell, 1.0)].concat());
+    w.run_for(5.0);
+    let note = "It and an order the other way cancelled out, so neither was traded";
+    assert_eq!(w.orders.list.iter().map(|o| (o.state, o.note.as_str())).collect::<Vec<_>>(), [(State::Skipped, note); 2]);
+    // The next order is filled on its own account, not on theirs.
+    w.order(2.0);
+    w.run_for(5.0);
+    assert_eq!((w.eng.you.q, w.orders.list.iter().map(|o| o.filled).sum::<f64>()), (2.0, 0.0));
 }
 
 #[test]
@@ -891,15 +1259,20 @@ fn a_signal_waits_for_a_better_moment() {
         while w.orders.list.len() == before && w.later().is_none() {
             w.run_for(1.0);
         }
-        // One second at a time: it goes in the first second whose forecast favours it, and after a minute whatever happens.
-        let (t0, side) = (w.eng.now, if act == Act::Buy { 1.0 } else { -1.0 });
+        // One second at a time: it goes in the first second with 70% of the shares at the best prices on its side, and after
+        // a minute whatever happens.
+        let ready = |w: &World| {
+            let b = w.eng.signals()[3];
+            0.5 + 0.5 * (if act == Act::Buy { b } else { -b }) >= 0.7
+        };
+        let t0 = w.eng.now;
         let mut n = 0;
         while w.orders.list.len() == before {
-            assert!(side * w.eng.quotes.alpha < BETTER && n < WAIT, "held too long");
+            assert!(!ready(&w) && n < WAIT, "held too long");
             w.run_for(1.0);
             n = w.eng.now - t0;
         }
-        assert!(side * w.eng.quotes.alpha >= BETTER || n >= WAIT);
+        assert!(ready(&w) || n >= WAIT);
         let q = w.orders.list.last().unwrap();
         assert!(q.why.contains(". Waited ") && q.buy == (act == Act::Buy), "{}", q.why);
         waits.push(n);
@@ -945,11 +1318,21 @@ fn practice_options_have_to_cover_their_costs_too() {
     let q = w.orders.list.last().unwrap().clone();
     assert!(q.state == State::Skipped && q.qty == 2.0 && q.opt.is_some() && q.note.starts_with("The forecast is worth"), "{q:?}");
     assert!(w.eng.you.opts.is_empty() && w.eng.you.cash == 0.0 && w.eng.you.fees == 0.0);
+    // A book in balance forecasts nothing, so there is nothing to follow. It is said, and nothing is traded.
     w.orders.limits.worth = false;
-    w.eng.set_rules(vec![]);
-    w.eng.set_rules(rule(Act::Follow, 2.0));
-    w.run_for(30.0);
-    assert!(w.orders.list.last().unwrap().state == State::Practised && w.eng.you.opts.len() == 1);
+    let mut idle = 0;
+    let q = loop {
+        w.eng.set_rules(rule(Act::Follow, 2.0));
+        w.run_for(5.0);
+        let q = w.orders.list.last().unwrap().clone();
+        if q.edge != Some(0.0) {
+            break q;
+        }
+        assert_eq!((q.state, q.note.as_str(), w.eng.you.opts.len()), (State::Skipped, "There is no forecast either way", 0));
+        idle += 1;
+        assert!(idle < 60);
+    };
+    assert!(q.state == State::Practised && w.eng.you.opts.len() == 1 && idle > 0, "{q:?}");
 }
 
 /// A desk on live prices, minutes after it was connected, and a paper account that holds 100 shares.
@@ -975,7 +1358,7 @@ fn list(o: &mut Orders, held: &[(&str, f64)]) {
 
 #[test]
 fn an_alert_on_the_price_does_not_wait_for_the_models() {
-    let below = |act, level| Rule { on: true, metric: Metric::Price, above: false, level, act, lots: 1.0 };
+    let below = |act, level| Rule { on: true, metric: Metric::Price, above: false, level, act, lots: 1.0, ..Rule::default() };
     let stress = Rule { metric: Metric::Stress, above: true, ..below(Act::Tell, -1.0) };
     let (mut w, rx) = live(Route::Send);
     w.eng.set_rules(vec![below(Act::Close, 19.5), stress, below(Act::Follow, 1e6)]);
@@ -989,7 +1372,9 @@ fn an_alert_on_the_price_does_not_wait_for_the_models() {
     assert_eq!((q.buy, q.qty, q.limit, sent(&rx)), (false, 100.0, 19.38, vec![Cmd::Place { key: q.key.clone(), hold: false }]));
     // What needs the models speaks up once they are ready, and not before.
     assert_eq!((w.eng.ready(), w.orders.list.len()), (false, 1));
-    w.pass(1_990.0);
+    for t in (100..=2_000).step_by(100) {
+        w.pass(t as f64);
+    }
     assert!(w.eng.ready() && w.eng.log.iter().any(|n| n.text.starts_with(Metric::Stress.name())) && w.orders.list.len() > 1);
     // Ticked before the first quote, there is nothing to cross yet: it goes off if that turns out to be past its limit.
     // Ticked on a price past its limit, it waits for the next time.
@@ -1017,7 +1402,7 @@ fn an_alert_on_the_price_does_not_wait_for_the_models() {
 
 #[test]
 fn a_stop_crossed_while_nothing_can_be_sold_is_not_used_up() {
-    let stop = Rule { on: true, metric: Metric::Price, above: false, level: 19.5, act: Act::Close, lots: 1.0 };
+    let stop = Rule { on: true, metric: Metric::Price, above: false, level: 19.5, act: Act::Close, lots: 1.0, ..Rule::default() };
     type Set = fn(&mut World);
     let cases: [(&str, Set, Set, Option<&str>); 4] = [
         ("TWS to reach IBKR again", |w| w.orders.link(true, false), |w| w.orders.link(false, false), Some("Northbook waits for TWS to reach IBKR again")),
@@ -1090,7 +1475,7 @@ fn a_stop_crossed_while_nothing_can_be_sold_is_not_used_up() {
 
 #[test]
 fn word_of_a_waiting_stop_ends_with_the_wait() {
-    let stop = |level| Rule { on: true, metric: Metric::Price, above: false, level, act: Act::Close, lots: 1.0 };
+    let stop = |level| Rule { on: true, metric: Metric::Price, above: false, level, act: Act::Close, lots: 1.0, ..Rule::default() };
     let start = || {
         let (mut w, rx) = live(Route::Send);
         w.eng.set_rules(vec![stop(19.5), stop(19.45)]);
@@ -1130,6 +1515,13 @@ fn word_of_a_waiting_stop_ends_with_the_wait() {
     w.go_live(Source::Ib { symbol: "SPY".into(), stand_in: false }, 1_947.0);
     assert_eq!([0, 5, 59].map(|t| step(&mut w, t, 2_000.0).len()), [1, 1, 1]);
     assert_eq!(step(&mut w, 62, 2_000.0).len(), 0);
+    // Nor does a break after which the models start again.
+    let (mut w, _rx) = start();
+    for t in 2..5 {
+        step(&mut w, t, 1_947.0);
+    }
+    assert_eq!([0, 5, 58].map(|t| step(&mut w, 400 + t, 2_000.0).len()), [1, 1, 1]);
+    assert_eq!((step(&mut w, 462, 2_000.0).len(), w.eng.now), (0, 62));
     let (mut w, _rx) = start();
     for t in 2..5 {
         step(&mut w, t, 1_947.0);
@@ -1140,7 +1532,7 @@ fn word_of_a_waiting_stop_ends_with_the_wait() {
 
 #[test]
 fn your_profit_is_the_accounts_where_signals_go_there() {
-    let loss = Rule { on: true, metric: Metric::YourPnl, above: false, level: -200.0, act: Act::Close, lots: 1.0 };
+    let loss = Rule { on: true, metric: Metric::YourPnl, above: false, level: -200.0, act: Act::Close, lots: 1.0, ..Rule::default() };
     let (mut w, rx) = live(Route::Send);
     w.orders.pnl = None;
     w.quote(0.0, at(2_000.0));
@@ -1229,6 +1621,23 @@ fn your_profit_is_the_accounts_where_signals_go_there() {
     w.quote(0.0, at(2_000.0));
     w.pass(3.0);
     assert!(w.eng.spent(0) && sent(&rx).is_empty());
+    // A loss that crosses the limit while TWS is away is not forgotten when the models start again after a break.
+    let (mut w, rx) = live(Route::Send);
+    w.orders.pnl = Some(-199.0);
+    w.eng.set_rules(vec![loss]);
+    w.quote(0.0, at(2_000.0));
+    w.pass(2.0);
+    w.orders.link(true, false);
+    w.orders.pnl = Some(-201.0);
+    w.pass(4.0);
+    assert_eq!((w.orders.owing.len(), sent(&rx).len()), (1, 0));
+    w.quote(400.0, at(2_000.0));
+    w.orders.link(false, false);
+    w.orders.pnl = Some(-201.0);
+    list(&mut w.orders, &[("SPY", 100.0)]);
+    w.quote(402.0, at(2_000.0));
+    w.pass(404.0);
+    assert_eq!((w.eng.now, sent(&rx).len()), (4, 1));
     // One that only tells does so about a loss that is there from the start.
     for first in [None, Some(-300.0)] {
         let mut w = World::new(1, Maker::default(), vec![Rule { act: Act::Tell, ..loss }]);
@@ -1243,14 +1652,58 @@ fn your_profit_is_the_accounts_where_signals_go_there() {
     }
 }
 
+/// The orders made up every minute do what the rule says, worked out again from every second's quote.
+#[test]
+fn the_daily_check_of_waiting_matches_the_rule() {
+    for seed in 0..4 {
+        // In half of them the book seldom leans, so that most orders wait the whole minute.
+        let size = |r: &mut northbook::mt::Mt| if seed < 2 { 1.0 + r.below(20) as f64 } else { 10.0 + r.below(16) as f64 };
+        let mut e = Engine::new(Maker::default(), vec![], 10000.0);
+        let mut rng = northbook::mt::Mt::new(seed);
+        let mut mid = 10000.0;
+        let (mut px, mut book) = (vec![], vec![]);
+        // Half an hour open, two minutes closed, then open again.
+        for t in 0..4000usize {
+            mid += rng.below(3) as f64 - 1.0;
+            let b = Book { pb: mid - 1.0, qb: size(&mut rng), pa: mid + rng.below(2) as f64, qa: size(&mut rng) };
+            e.shut = (1800..1920).contains(&t);
+            // The quote that stands when a second ends is the one that counts for it.
+            e.quote(t as f64 + 0.5, b);
+            px.push([b.pa, b.pb]);
+            book.push((b.qb - b.qa) / (b.qb + b.qa));
+        }
+        e.advance(4000.0);
+        // Second t of the engine closes with quote t - 1.
+        let at = |t: usize| px[t - 1];
+        let mut saved = vec![];
+        for s in (60..4000).step_by(60).filter(|s| !(1800..1920).contains(s)) {
+            let one = |i: usize| {
+                let go = (s..s + WAIT).find(|t| *t < 4000 && 0.4 <= if i == 0 { book[t - 1] } else { -book[t - 1] }).unwrap_or(s + WAIT);
+                (go < 4000).then(|| [1.0, -1.0][i] * (at(s + 1)[i] - at(go + 1)[i]))
+            };
+            saved.extend(one(0).zip(one(1)).map(|(a, b)| 0.5 * (a + b)));
+        }
+        let (n, mean) = (saved.len() as f64, saved.iter().sum::<f64>() / saved.len() as f64);
+        let more = 2.0 * (saved.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / n / (n - 1.0)).sqrt();
+        let got = e.trial.saved().unwrap();
+        assert_eq!(e.trial.n, saved.len());
+        assert!((got.0 - mean).abs() < 1e-9 && (got.1 - more).abs() < 1e-9, "{got:?} against {mean} and {more}");
+    }
+    assert!(leans(0.4, true) && !leans(0.39, true) && leans(-0.4, false) && !leans(0.9, false));
+    // Too early to say.
+    let mut w = World::new(3, Maker::default(), vec![]);
+    w.run_for(1500.0);
+    assert!(w.eng.trial.saved().is_none() && w.eng.scored == 0);
+}
+
 #[test]
 fn a_waiting_signal_never_vanishes() {
     let gone = |w: &World| w.orders.list.last().map(|q| (q.state, q.note.clone()));
     let mut w = World::new(1, Maker::default(), vec![]);
     (w.orders.route, w.orders.with.wait) = (Route::Practice, true);
     w.warm_up();
-    // One whose better moment is a minute off at the least.
-    while !(w.eng.quotes.alpha < 0.0) {
+    // One whose better moment isn't now.
+    while leans(w.eng.signals()[3], true) {
         w.run_for(1.0);
     }
     w.eng.fired.push(Fired { act: Act::Buy, lots: 1.0, why: "test".into() });
@@ -1294,12 +1747,13 @@ fn an_old_or_recorded_price_opens_nothing() {
     w.orders.alarms.clear();
     w.pass(2.0);
     assert_eq!(w.orders.alarm(), None);
-    w.eng.set_rules(rule(Act::Tell, 1.0));
+    w.eng.set_rules(vec![Rule { home: Ticker::new("QQQ"), ..rule(Act::Buy, 1.0)[0] }]);
     w.pass(3.0);
-    assert_eq!(w.orders.alarm(), None);
-    w.eng.set_rules(rule(Act::Buy, 1.0));
+    assert_eq!(w.orders.alarm(), None, "it waits for QQQ's prices anyway");
+    w.eng.set_rules(rule(Act::Tell, 1.0));
     w.pass(4.0);
     assert_eq!(hush(&mut w.orders).as_deref(), Some("No new SPY price for 2 minutes, so your alerts can't see the market"));
+    w.eng.set_rules(rule(Act::Buy, 1.0));
     w.pass(5.0);
     assert_eq!(w.orders.alarm(), None);
     w.quote(6.0, at(2_000.0));
@@ -1701,7 +2155,7 @@ fn option_prices_agree_with_the_textbook() {
     assert_eq!(options::label(&Opt { expiry: "20270115".into(), strike: 605.0, call: true }), "Jan 15 605 call");
     // What practice orders pay to get in and out: measured where it could be, and the same share for any other stock.
     assert!(options::SPREADS.windows(2).all(|w| w[0].0 < w[1].0) && options::SPREADS.iter().all(|s| s.1 > 0.0 && s.2 >= 0.01));
-    assert_eq!(["AAPL", "TLT", "SPY", "SIM"].map(|s| (100.0 * options::spread(s, 10.0, false)).round()), [100.0, 40.0, 10.0, 140.0]);
+    assert_eq!(["AAPL", "TLT", "SPY", "SIM"].map(|s| (100.0 * options::spread(s, 10.0, false)).round()), [100.0, 40.0, 13.0, 140.0]);
     assert_eq!(options::spread("AAPL", 0.2, false), 0.11);
     assert_eq!((options::pick([590.0, 600.0, 612.0], 600.0, 0.02, true), options::pick([590.0, 600.0, 612.0], 600.0, 0.02, false)), (Some(612.0), Some(590.0)));
 }
@@ -1728,21 +2182,33 @@ fn new_york_time_and_market_hours() {
 #[test]
 fn a_daily_idea_becomes_orders() {
     let f = temp("signal.json");
-    std::fs::write(&f, r#"{"asof":"2026-12-18","trade_on":"2026-12-21","close":{"SPY":600.0,"XLE":50.0,"XLK":100.0},
-        "ideas":[{"id":"R5","family":"Sector reversal","claim":"Laggards bounce","verdict":"Failed","weights":{"XLE":0.5,"XLK":-0.5}}]}"#).unwrap();
+    let day = new_york(now() + 86_400).date().to_string();
+    std::fs::write(&f, r#"{"asof":"2026-12-18","trade_on":"DAY","close":{"SPY":600.0,"XLE":50.0,"XLK":100.0},
+        "ideas":[{"id":"R5","family":"Sector reversal","claim":"Laggards bounce","verdict":"Failed","weights":{"XLE":0.5,"XLK":-0.5}}]}"#.replace("DAY", &day)).unwrap();
     let d = Daily::load(Some(f.clone())).unwrap();
     let _ = std::fs::remove_file(&f);
     let (mut o, _rx) = paper(Route::Ask, None);
     o.held.insert("SPY".into(), own("SPY", 4.0, 590.0));
     o.held.insert("XLE".into(), own("XLE", 49.8, 50.0));
     // SPY goes, XLK is sold short, and XLE is close enough to leave alone.
-    assert_eq!(d.prepare(&d.ideas[0], 5_000.0, &mut o), Some(2));
+    assert_eq!(d.trades(&d.ideas[0], 5_000.0, &o).iter().map(|l| l.says()).collect::<Vec<_>>(), ["Sell all 4 SPY", "Sell 25 XLK"]);
+    assert_eq!(d.prepare(&d.ideas[0], 5_000.0, &mut o, now()), Ok(2));
     let got: Vec<_> = o.list.iter().map(|q| (q.words(), q.limit, q.state)).collect();
     assert_eq!(got, [("Sell 25 XLK".into(), 99.0, State::Waiting), ("Sell 4 SPY".into(), 594.0, State::Waiting)]);
     o.age(now() + 9_999);
     assert_eq!(o.list[0].state, State::Waiting, "a basket waits for the next open, not two minutes");
     // Nothing is prepared before the account says what it holds.
-    assert_eq!(d.prepare(&d.ideas[0], 5_000.0, &mut Orders::new(Route::Ask, Limits::default(), None)), None);
+    let mut off = Orders::new(Route::Ask, Limits::default(), None);
+    assert_eq!(d.prepare(&d.ideas[0], 5_000.0, &mut off, now()), Err("Connect the paper account first. The orders start from what it holds".into()));
+    // They were for one day's open. After that day neither orders nor a file for TWS can be made of them.
+    assert_eq!(d.over(now()), None);
+    let bell = (0..72).map(|h| now() + 3_600 * h).find(|t| new_york(*t).date().to_string() == day && new_york(*t).hour() == 16).unwrap();
+    assert_eq!((d.over(bell - 3_600), d.over(bell).is_some()), (None, true), "at the closing bell of the day itself");
+    let late = now() + 3 * 86_400;
+    let why = d.over(late).unwrap();
+    assert!(why.ends_with("which has passed. Press Update for new ones"), "{why}");
+    assert_eq!((d.prepare(&d.ideas[0], 5_000.0, &mut o, late), o.list.len()), (Err(why.clone()), 2));
+    assert_eq!(d.basket(&d.ideas[0], 5_000.0, &off, &std::env::temp_dir(), late), Err(why));
     // If that changes in the meantime, the order would overshoot, so it is refused. A sent order that fills changes nothing.
     o.held.insert("SPY".into(), own("SPY", 1.0, 590.0));
     let keys: Vec<_> = o.list.iter().map(|q| q.key.clone()).collect();
@@ -1751,11 +2217,16 @@ fn a_daily_idea_becomes_orders() {
     let q = o.find(&keys[0]).unwrap().clone();
     assert_eq!((q.from, o.refuse(&q)), (Some(0.0), None), "asked again as it leaves");
     let dir = std::env::temp_dir().join(format!("northbook-test-baskets-{}", std::process::id()));
-    let csv = d.basket(&d.ideas[0], 5_000.0, &Orders::new(Route::Tell, Limits::default(), None), &dir).unwrap();
+    let csv = d.basket(&d.ideas[0], 5_000.0, &off, &dir, now()).unwrap();
     let text = std::fs::read_to_string(&csv).unwrap();
-    assert!(text.contains("BUY,50,XLE,STK,SMART,USD,DAY,LMT,50.50,FALSE,NB-R5-2026-12-21") && text.contains("SELL,25,XLK"), "{text}");
+    assert!(text.contains(&format!("BUY,50,XLE,STK,SMART,USD,DAY,LMT,50.50,FALSE,NB-R5-{day}")) && text.contains("SELL,25,XLK"), "{text}");
     let _ = std::fs::remove_file(&csv);
     let _ = std::fs::remove_dir(&dir);
+    // Those that nobody sent end with their day.
+    let (mut o, _rx) = paper(Route::Ask, None);
+    assert_eq!(d.prepare(&d.ideas[0], 5_000.0, &mut o, now()), Ok(2));
+    o.age(late);
+    assert!(o.list.iter().all(|q| (q.state, q.note.as_str()) == (State::Expired, "The day it was for has passed")), "{:?}", o.list);
     std::fs::write(&f, "{}").unwrap();
     assert!(Daily::load(Some(f.clone())).is_none());
     let _ = std::fs::remove_file(&f);
@@ -1964,6 +2435,81 @@ fn shares_go_out_fill_and_come_back() {
     assert_eq!(note(&w, &h).1, "TWS no longer has it");
 }
 
+/// IB Gateway restarts itself every night, and Windows can install an update.
+#[test]
+#[ignore]
+fn connections_that_end_come_back_by_themselves() {
+    let g = Gateway::start(4948, &[]);
+    let w = desk(g.1, Route::Send);
+    feed::spawn(w.clone(), || ());
+    {
+        let mut w = feed::take(&w);
+        w.eng.set_rules(vec![Rule { above: false, home: Ticker::new("SPY"), ..rule(Act::Close, 1.0)[0] }]);
+        assert!(w.trades() && w.needed());
+    }
+    until(&w, "a while on the clock", |w| w.eng.now >= 3);
+    let (before, at) = { let w = feed::take(&w); (w.eng.now, Instant::now()) };
+    drop(g);
+    until(&w, "both to end", |w| matches!(w.link, Link::Failed(_)) && matches!(w.orders.paper, Paper::Failed(_)));
+    {
+        let w = feed::take(&w);
+        let all: Vec<_> = w.orders.alarms.iter().map(|a| a.0.clone()).collect();
+        assert!(all.iter().any(|a| a == "SPY prices stopped, so your alerts can't see the market. Northbook keeps trying to get them back"), "{all:?}");
+        assert!(all.iter().any(|a| a.ends_with("Your alerts can't trade until the paper account is back. Northbook keeps trying to get it back")), "{all:?}");
+        assert!(w.again.is_some() && w.orders.again.is_some() && w.needed());
+    }
+    let g = Gateway::start(4948, &[]);
+    within(&w, 60, "both to come back", |w| w.link == Link::Live && matches!(w.orders.paper, Paper::Live { .. }) && w.orders.positions_in);
+    until(&w, "a price", |w| w.silence().is_none() && w.orders.alarm().is_none());
+    {
+        let w = feed::take(&w);
+        let gone = at.elapsed().as_secs() as usize;
+        assert!((before + gone - 3..=before + gone + 3).contains(&w.eng.now), "the clock went on: {before} + {gone} is not {}", w.eng.now);
+        assert!(w.again.is_none() && w.orders.again.is_none() && w.trades());
+    }
+    // Switched off by the user, they stay off.
+    feed::take(&w).disconnect();
+    drop(g);
+    std::thread::sleep(Duration::from_secs(1));
+    let w = feed::take(&w);
+    assert!(w.link == Link::Off && w.again.is_none());
+}
+
+#[test]
+#[ignore]
+fn the_account_says_its_currency_and_the_time() {
+    let g = Gateway::start(4949, &[]);
+    g.steer("ahead 600");
+    let w = desk(g.1, Route::Ask);
+    until(&w, "the currency", |w| w.orders.money.as_deref() == Some("CAD"));
+    until(&w, "a word about the clock", |w| w.orders.alarm().is_some());
+    assert_eq!(hush(&mut feed::take(&w).orders).unwrap(), "This computer's clock is 10 minutes behind IBKR's. Set it right, because market hours and the age of orders go by it");
+    // A few seconds are nothing to worry anyone about.
+    g.steer("ahead 5");
+    broker::connect(w.clone(), g.1, || ());
+    account(&w);
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(feed::take(&w).orders.alarm(), None);
+}
+
+#[test]
+#[ignore]
+fn an_order_that_is_not_in_the_record_is_named() {
+    let g = Gateway::start(4950, &[]);
+    let w = desk(g.1, Route::Send);
+    g.steer("fills off");
+    let k = fire(&w, Act::Buy, 0.1);
+    is(&w, &k, State::Working);
+    feed::take(&w).orders.send.take().unwrap().send(Cmd::Stop).unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    // Another Northbook, whose record is gone.
+    let w = Arc::new(Mutex::new(World::new(1, Maker::default(), vec![])));
+    broker::connect(w.clone(), g.1, || ());
+    until(&w, "a word about it", |w| w.orders.alarm().is_some());
+    account(&w);
+    assert_eq!(feed::take(&w).orders.alarm().unwrap(), "IBKR has an order from Northbook open that is not in its record: buy 10 SPY. Look in TWS");
+}
+
 #[test]
 #[ignore]
 fn an_order_left_in_tws_is_the_users() {
@@ -2108,7 +2654,7 @@ fn a_stop_crossed_while_the_account_is_away_sells_once_it_is_back() {
     let w = desk(g.1, Route::Send);
     feed::spawn(w.clone(), || ());
     // SPY is near $600, so this one is past its limit from its first look at the price.
-    let stop = Rule { on: true, metric: Metric::Price, above: false, level: 900.0, act: Act::Close, lots: 1.0 };
+    let stop = Rule { on: true, metric: Metric::Price, above: false, level: 900.0, act: Act::Close, lots: 1.0, ..Rule::default() };
     let away: [(&str, &str, &str); 2] = [("outage on", "outage off", "TWS to reach IBKR again"), ("hangup 62", "", "the paper account")];
     for (go, back, what) in away {
         holds(&g, &w, 20.0);
@@ -2136,7 +2682,7 @@ fn a_stop_crossed_while_the_account_is_away_sells_once_it_is_back() {
     // The connection to the account goes while an alert would trade in it, and nothing else would tell.
     feed::take(&w).eng.set_rules(vec![Rule { level: 1.0, ..stop }]);
     g.steer("hangup 62");
-    until(&w, "word of it", |w| w.orders.alarm().is_some_and(|a| a.ends_with("Your alerts can't trade until you connect again")));
+    until(&w, "word of it", |w| w.orders.alarm().is_some_and(|a| a.ends_with("Your alerts can't trade until the paper account is back. Northbook keeps trying to get it back")));
     broker::connect(w.clone(), g.1, || ());
     account(&w);
     until(&w, "nothing left to say", |w| w.orders.alarm().is_none());
@@ -2153,7 +2699,7 @@ fn prices_lost_in_an_outage_are_asked_for_again() {
     let w = desk(g.1, Route::Send);
     feed::spawn(w.clone(), || ());
     holds(&g, &w, 20.0);
-    let stop = Rule { on: true, metric: Metric::Price, above: false, level: 900.0, act: Act::Close, lots: 1.0 };
+    let stop = Rule { on: true, metric: Metric::Price, above: false, level: 900.0, act: Act::Close, lots: 1.0, ..Rule::default() };
     until(&w, "trades", |w| !w.eng.trades.is_empty());
     g.steer("frozen on");
     g.steer("outage on");
@@ -2194,7 +2740,7 @@ fn prices_that_are_always_turned_down_are_given_up() {
     let g = Gateway::start(4945, &[]);
     let w = desk(g.1, Route::Send);
     feed::spawn(w.clone(), || ());
-    feed::take(&w).eng.set_rules(vec![Rule { on: true, metric: Metric::Price, above: false, level: 1.0, act: Act::Close, lots: 1.0 }]);
+    feed::take(&w).eng.set_rules(vec![Rule { on: true, metric: Metric::Price, above: false, level: 1.0, act: Act::Close, lots: 1.0, ..Rule::default() }]);
     g.steer("refuse 3");
     let t = Instant::now();
     within(&w, 60, "the end", |w| matches!(w.link, Link::Failed(_)));
