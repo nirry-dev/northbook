@@ -48,6 +48,20 @@ def trade(x):
     return out
 
 
+def timed(x, buy, limit=60, least=0.1):
+    """Plan an order every minute and send it when the forecast says the price is about to move against it, or when time is up.
+
+    Returns (second, cents a share saved against sending at once, seconds waited). Both orders reach the market a second later.
+    """
+    side = 1 if buy else -1
+    s0 = np.arange(np.searchsorted(x["t"], plan.WARM), len(x["t"]) - limit - 2, 60)
+    go = s0 + limit
+    for k in range(limit - 1, -1, -1):
+        go = np.where(side * x["alpha"][s0 + k] >= least, s0 + k, go)
+    px = x["ask" if buy else "bid"]
+    return x["t"][s0], side * (px[s0 + 1] - px[go + 1]), go - s0
+
+
 def bound(rows, n=5000, seed=1):
     """Mean of the values and its 90% range, resampling half-hour blocks that all funds share.
 
@@ -87,7 +101,7 @@ def _lead(a, s):
 
 def score(days, tuned=None):
     slopes = lead_slopes(plan.EXPLORE)
-    R = {k: [] for k in ("skill", "pays", "maker", "maker_gross", "stress", "lead", "tuned", "tuned_pays")}
+    R = {k: [] for k in ("skill", "pays", "timing", "maker", "maker_gross", "stress", "lead", "tuned", "tuned_pays")}
     table, flow = {}, {}
     for d in days:
         flow[d] = [], []
@@ -108,6 +122,11 @@ def score(days, tuned=None):
             R["skill"] += [(d, 1800 * i, gain[i], size[i]) for i in np.unique(b)]
             tr = trade(x)
             R["pays"] += [(d, t, v, 1.0) for t, v in tr]
+            waits = []
+            for buy in (True, False):
+                s, saved, w = timed(x, buy)
+                R["timing"] += [(d, a, v, 1.0) for a, v in zip(s, saved)]
+                waits.append(w.mean())
             net, fees, free = x["gate_net"], x["gate_fees"], x["free_net"]
             alt = day(f, d, REPLAY.parent / "replay_tuned") if tuned else None
             ends = [i for i in range(len(net)) if (i + 1) % 1800 == 0 or i == len(net) - 1]
@@ -131,13 +150,14 @@ def score(days, tuned=None):
             R["lead"] += [(d, 1800 * i + plan.WARM, v, s) for i, (v, s) in enumerate(zip(np.bincount(bl, e / tl), np.bincount(bl, ly ** 2 / tl)))]
             flow[d][0].append(float(np.median(x["ofi_r2"][k])))
             flow[d][1].append(float(np.median(x["ofi_next_r2"][k])))
-            table.setdefault(f, []).append(dict(day=d, r2=float(1 - ((yy - a) ** 2).sum() / tot), trades=len(tr), net=float(net[-1]), fees=float(fees[-1]), fills=int(x["gate_fills"][-1]),
+            table.setdefault(f, []).append(dict(day=d, r2=float(1 - ((yy - a) ** 2).sum() / tot), trades=len(tr), waits=float(np.mean(waits)), net=float(net[-1]), fees=float(fees[-1]), fills=int(x["gate_fills"][-1]),
                                                 flow=flow[d][0][-1], flow_next=flow[d][1][-1], spread=float(np.median((x["ask"] - x["bid"])[k]))))
     res = {k: bound(v) for k, v in R.items() if v or k == "pays"}
     res["pays"]["trades"] = len(R["pays"])
+    res["timing"].update(orders=len(R["timing"]), waits=float(np.mean([q["waits"] for v in table.values() for q in v])))
     res["flow_now"] = {d: [float(np.median(v[0])), int(sum(q > 0.5 for q in v[0])), len(v[0])] for d, v in flow.items() if v[0]}
     res["flow_next"] = {d: [float(np.median(v[1])), int(sum(q < 0.02 for q in v[1])), len(v[1])] for d, v in flow.items() if v[1]}
-    for k in ("skill", "maker", "maker_gross", "stress", "lead", "tuned", "tuned_pays"):
+    for k in ("skill", "timing", "maker", "maker_gross", "stress", "lead", "tuned", "tuned_pays"):
         if k in res:
             res[k]["passes"] = bool(res[k]["low"] > 0)
     res["pays"]["passes"] = bool(res["pays"]["trades"] >= 30 and res["pays"]["low"] > 0)

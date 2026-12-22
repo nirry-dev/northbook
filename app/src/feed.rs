@@ -181,7 +181,7 @@ impl World {
     /// Practice: buy calls (or puts, for negative `lots`) at the model's price and half an assumed spread.
     fn buy_option(&mut self, key: &str, lots: f64) {
         let (e, with) = (&mut self.eng, self.orders.with);
-        let (spot, vol, t) = (e.mid() / 100.0, e.vol(), e.now as f64);
+        let (spot, vol, t) = (e.mid() / 100.0, e.option_vol(), e.now as f64);
         let step = options::strike_step(spot);
         let base = (spot / step).round();
         let call = lots > 0.0;
@@ -207,7 +207,7 @@ impl World {
     /// Practice: sell every option held, at the model's price less half an assumed spread.
     pub fn sell_options(&mut self) {
         let e = &mut self.eng;
-        let (vol, t, mid) = (e.vol(), e.now as f64, e.mid());
+        let (vol, t, mid) = (e.option_vol(), e.now as f64, e.mid());
         let (mut n, mut got) = (0.0, 0.0);
         for o in std::mem::take(&mut e.you.opts) {
             let v = o.worth(t, mid, vol).price;

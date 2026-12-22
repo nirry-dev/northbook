@@ -20,6 +20,11 @@ TICKS = dict(
         pays=dict(claim="Trading the forecast pays when it is larger than the cost of trading",
                   measure="Every second with no trade on: if the forecast is larger than the spread plus fees both ways, trade 100 shares at the quote and leave 30 seconds later at the quote",
                   passes="at least 30 trades, and a mean result after costs with a lower bound above 0"),
+        timing=dict(claim="Waiting up to a minute for the forecast to turn saves money on an order you would place anyway",
+                    measure="A buy and a sell planned at every minute, sent when the forecast says the price will move against them by 0.1 cents or more, or when the minute is up, "
+                            "against sending at once. Both reach the market one second later and pay the quote.",
+                    passes="lower bound of the mean saving above 0",
+                    added="On 22 December 2026 at 01:33 New York time, after seeing it work on the explored days and before any result from the held-back ones"),
         maker=dict(claim="The default market maker earns more than its fees", measure="Net result per fund-day of the desk's default maker", passes="lower bound of the mean above 0"),
         maker_gross=dict(claim="Before fees, the default maker earns the spread it quotes", measure="The same with fees added back", passes="lower bound of the mean above 0"),
         stress=dict(claim="Standing down when stress is likely improves the maker", measure="Net result with the rule less net result without it", passes="lower bound of the mean above 0"),

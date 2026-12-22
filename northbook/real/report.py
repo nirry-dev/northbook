@@ -53,6 +53,8 @@ def ticks(d):
     return dict(title="The desk's models on recorded US quotes", data=f"17 funds, every quote and trade on the IEX exchange, {' and '.join([', '.join(str(x.day) for x in days[:-1]), str(days[-1].day)])} December 2026", rows=[
         row(c("skill"), r2("skill"), R["skill"]["passes"], R["skill"]),
         row(c("pays"), cents(p), p["passes"], p if p["trades"] else None),
+        row(c("timing"), f"It saved {R['timing']['mean']:.2f} cents a share, between {R['timing']['low']:.2f} and {R['timing']['high']:.2f}, for a wait of {R['timing']['waits']:.0f} seconds"
+            if R["timing"]["mean"] > 0 else f"It cost {-R['timing']['mean']:.2f} cents a share", R["timing"]["passes"], R["timing"]),
         row(c("flow_now"), many("flow_now"), R["flow_now"]["passes"]),
         row(c("flow_next"), many("flow_next"), R["flow_next"]["passes"]),
         row(c("lead"), r2("lead"), R["lead"]["passes"], R["lead"]),

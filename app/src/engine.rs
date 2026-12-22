@@ -513,6 +513,11 @@ impl Engine {
         options::yearly(self.var.sqrt(), self.mid()).clamp(0.02, 3.0)
     }
 
+    /// What a practice option is priced at: dearer than the forecast, as real ones have been.
+    pub fn option_vol(&self) -> f64 {
+        self.vol() * options::RICH
+    }
+
     /// Set both shadow makers back to zero and start the comparison again.
     pub fn restart_makers(&mut self) {
         (self.mine, self.base) = (Shadow::new(self.fee_sell), Shadow::new(self.fee_sell));
@@ -650,7 +655,7 @@ impl Engine {
         if self.garch.is_some() && self.hmm.is_some() {
             self.policy(t, mid, alpha);
         }
-        let vol = self.vol();
+        let vol = self.option_vol();
         self.you.mark(t as f64, mid, vol);
         let h = &mut self.h;
         h.bid.push(self.quotes.bid.unwrap_or(f64::NAN));

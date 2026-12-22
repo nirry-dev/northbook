@@ -5,6 +5,10 @@ use crate::orders::Opt;
 /// Trading seconds in a year of 252 sessions.
 pub const YEAR: f64 = 252.0 * 23400.0;
 
+/// How much more movement options are priced for than follows. S&P 500 options implied 19% a year where 15.7% followed,
+/// 1990 to 2007 (Eraker, The Volatility Premium).
+pub const RICH: f64 = 1.2;
+
 /// Clearing, regulatory and exchange fees per contract, US$. Assumed: they vary by exchange.
 const OTHER: f64 = 0.10;
 
