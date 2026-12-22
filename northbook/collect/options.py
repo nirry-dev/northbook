@@ -2,10 +2,10 @@
 
   python -m northbook.collect.options
 
-Nasdaq keeps samples of its Smart Options feed on the server that also holds its stock samples. Four of the files hold
-every SPY option on 5 February 2024. They are read while they download, and what is kept is the quote of each contract
-at the start of every minute from 9:30 to 16:00. I found no conditions for these files, so nothing from them is
-published here, only statistics.
+Nasdaq keeps samples of its Smart Options feed on the server that also holds its stock samples. Six files hold SPY's
+options on 5 February 2024: every call, and the puts of 14 of the 37 expiries. They are read while they download, and
+what is kept is the quote of each contract at the start of every minute from 9:30 to 16:00. I found no conditions for
+these files, so nothing from them is published here, only statistics.
 
 I found no public description of the format either. The layouts below were worked out from the bytes. northbook/real/options.py
 checks the result: calls and puts must agree on one price for SPY, and that price must be the day's.
@@ -20,7 +20,7 @@ import pandas as pd
 from .iex import _download, _unzip
 
 LIST = "https://emi.nasdaq.com/Options/Nasdaq%20Smart%20Options/Nasdaq%20Smart%20Options%20Samples/02052024.smart_options.ch"
-FILES = (73, 74, 75, 76)                    # 77 and 78 repeat 73 and 74
+FILES = (73, 74, 75, 76, 77, 78)            # calls in the first four, puts in the last two
 OUT = pathlib.Path(__file__).resolve().parents[2] / "data" / "options"
 DAY = "20240205"
 MARKS = 391                                 # 9:30, 9:31 ... 16:00
@@ -115,12 +115,18 @@ def table(names, book, marks):
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    out, t0 = [], time.time()
     for c in FILES:
+        path, t0 = OUT / f"{DAY}_{c}.parquet", time.time()
+        if path.exists():
+            continue
         names, book, marks, facts = read(_download(f"{LIST}{c}.gz"))
-        out.append(table(names, book, marks))
-        print(json.dumps(dict(file=c, contracts=len(names), marks=int(marks.sum()), rows=len(out[-1]), seconds=round(time.time() - t0), **facts)), flush=True)
-    pd.concat([d.astype(dict(root=str, expiry=str)) for d in out]).to_parquet(OUT / f"{DAY}.parquet", index=False, compression="zstd")
+        d = table(names, book, marks)
+        d.to_parquet(path, index=False, compression="zstd")
+        print(json.dumps(dict(file=c, contracts=len(names), marks=int(marks.sum()), rows=len(d), seconds=round(time.time() - t0), **facts)), flush=True)
+
+
+def load():
+    return pd.concat([pd.read_parquet(OUT / f"{DAY}_{c}.parquet").astype(dict(root=str, expiry=str)) for c in FILES], ignore_index=True)
 
 
 if __name__ == "__main__":

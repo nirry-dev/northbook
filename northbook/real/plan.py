@@ -86,8 +86,9 @@ OLD = dict(
 OPTIONS = dict(
     day="20240205",
     data="The best bid and ask of all US options exchanges for every SPY option at the start of each minute, 9:45 to 15:55 on 5 February 2024 (a Nasdaq Smart Options sample)",
-    contracts="The twelve the app offers: the expiry nearest to 7, 30, 60 and 90 days, and the strike nearest to the money or 2% to either side of it, a call for a buy and a put for a sell",
-    check="Calls and puts at the strikes nearest the money must agree on one SPY price, to within 0.05% in the median minute, and that price must stay inside the day's range",
+    contracts="The twelve the app offers: the expiry nearest to 7, 30, 60 and 90 days, and the strike nearest to the money or 2% to either side of it, a call for a buy and a put for a sell, where the sample has the put",
+    check="Calls and puts at the strikes nearest the money must agree on one SPY price, to within 0.05% in the median minute, and that price must move from open to close as SPY did",
+    changed="22 December 2026 at 02:03: a first run found no puts, because the sample has them for only 14 of 37 expiries, in two files I had not taken. So SPY's price now comes from the expiry nearest 30 days, less interest at the Treasury bill rate, instead of from options expiring that day. That run had printed the spreads of a few calls far from the money, and no result of either test",
     tests=dict(
         practice=dict(claim="Practice orders charge at least the real spread on SPY options", measure="The app's assumption, a spread of 2% of the price and at least 2 cents, against the median real spread of each contract",
                       passes="at least the real spread for all twelve"),
