@@ -4,3 +4,5 @@
 *.bin binary
 *.npz binary
 *.parquet binary
+# Keep collected files byte for byte, so their SHA-256 matches SOURCES.json.
+data/open/** -text

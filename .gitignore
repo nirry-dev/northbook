@@ -8,7 +8,11 @@ __pycache__/
 # Editor and assistant settings for one computer
 .claude/
 
-# Downloaded prices, and the audit files made from them: the provider's data, not ours to pass on.
-# python -m northbook.lab.prices --source yahoo, then python -m northbook.lab.campaign
-data/*.parquet
+# Downloaded prices, collected market data and the audit files made from them: mostly not ours to pass on.
+# To get prices again: python -m northbook.lab.prices --source ibkr, then python -m northbook.lab.campaign
+# What may be shared is on the research branch, in data/open.
+data/*
+!data/daily.json
+!data/open/
 runs/audit_*.npz
+runs/forward/*.json

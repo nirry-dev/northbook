@@ -1,0 +1,290 @@
+{
+ "bank_of_canada_rates.csv": {
+  "what": "Canadian dollars for one unit of each currency, daily averages since 2017",
+  "source": "https://www.bankofcanada.ca/valet/observations/group/FX_RATES_DAILY/csv?start_date=2017-01-01",
+  "terms": "Free to use with credit to the Bank of Canada. https://www.bankofcanada.ca/terms/",
+  "collected": "2026-12-22",
+  "bytes": 469089,
+  "sha256": "270f4503cbeb2069717ce00aa50a4a37e15aff3225aeb58f8586f40b71a7a470"
+ },
+ "cftc_positions.csv": {
+  "what": "Futures held by dealers, asset managers and hedge funds each Tuesday since 2006, published the Friday after",
+  "source": "https://publicreporting.cftc.gov/resource/gpe5-46if.json",
+  "terms": "Public domain, credit the CFTC. https://www.cftc.gov/WebPolicy/index.htm",
+  "collected": "2026-12-22",
+  "bytes": 746549,
+  "sha256": "37cd9c349919793be72a17d31b42538626b1dad61db720a1251718d0998fa152"
+ },
+ "fed_exchange_rates.csv": {
+  "what": "US dollars for one unit of eight currencies, noon rates in New York, daily since 1971",
+  "source": "https://www.federalreserve.gov/datadownload/Output.aspx?rel=H10&filetype=zip",
+  "terms": "Public domain, credit the Board of Governors of the Federal Reserve System. https://www.federalreserve.gov/disclaimer.htm",
+  "collected": "2026-12-22",
+  "bytes": 983625,
+  "sha256": "1ed567bc78b9f76dea757a4c1ce4ac6e5facf4503127f0b42c496ea5976e1432"
+ },
+ "fed_treasury_yields.csv": {
+  "what": "US Treasury yields by maturity, percent, daily since 1962",
+  "source": "https://www.federalreserve.gov/datadownload/Output.aspx?rel=H15&series=bf17364827e38702b42a58cf8eaa3f78&lastobs=&from=&to=&filetype=csv&label=include&layout=seriescolumn&type=package",
+  "terms": "Public domain, credit the Board of Governors of the Federal Reserve System. https://www.federalreserve.gov/disclaimer.htm",
+  "collected": "2026-12-22",
+  "bytes": 957824,
+  "sha256": "c537ebf889a5a5bccaffd3ebd22063b640a88eb38d9f1d8f127951aebc75524b"
+ },
+ "iex/20261214/TLT_20261214.nbt": {
+  "what": "Every IEX quote and trade in TLT, to replay on the app's desk",
+  "source": "https://www.iex.io/products/equities/market-data-connectivity/pcaps",
+  "terms": "Data provided for free by IEX. By accessing or using IEX Historical Data, you agree to the IEX Historical Data Terms of Use. https://www.iex.io/legal/hist-data-terms",
+  "collected": "2026-12-22",
+  "bytes": 2531491,
+  "sha256": "0907906c2a5d531449bfaef26e34600a03e9174041836226a2cc9bce918142ee"
+ },
+ "iex/20261214/XLF_20261214.nbt": {
+  "what": "Every IEX quote and trade in XLF, to replay on the app's desk",
+  "source": "https://www.iex.io/products/equities/market-data-connectivity/pcaps",
+  "terms": "Data provided for free by IEX. By accessing or using IEX Historical Data, you agree to the IEX Historical Data Terms of Use. https://www.iex.io/legal/hist-data-terms",
+  "collected": "2026-12-22",
+  "bytes": 3213388,
+  "sha256": "6a3238d9a6911a4afc65225a18cb77aaca84c13a246b6b0a237063e816b097db"
+ },
+ "iex/20261214/every_symbol.parquet": {
+  "what": "One row for each symbol traded on IEX that day",
+  "source": "https://www.iex.io/products/equities/market-data-connectivity/pcaps",
+  "terms": "Data provided for free by IEX. By accessing or using IEX Historical Data, you agree to the IEX Historical Data Terms of Use. https://www.iex.io/legal/hist-data-terms",
+  "collected": "2026-12-22",
+  "bytes": 617850,
+  "sha256": "1d3365a3a7a25d6501bc58a44bdbabdba39c957bcd7c5a42715e7e9fbefec9cd"
+ },
+ "iex/20261214/seconds.parquet": {
+  "what": "IEX's best quote and its trading for 32 symbols, each second from 9:30 to 16:00 New York time",
+  "source": "https://www.iex.io/products/equities/market-data-connectivity/pcaps",
+  "terms": "Data provided for free by IEX. By accessing or using IEX Historical Data, you agree to the IEX Historical Data Terms of Use. https://www.iex.io/legal/hist-data-terms",
+  "collected": "2026-12-22",
+  "bytes": 5066012,
+  "sha256": "776d9c3954c796509983e803a92a440b80a9e0643979f24a3faabd7f9f8c1746"
+ },
+ "iex/20261214/trades.parquet": {
+  "what": "Every IEX trade in 32 symbols, with the exchange's sale-condition flags",
+  "source": "https://www.iex.io/products/equities/market-data-connectivity/pcaps",
+  "terms": "Data provided for free by IEX. By accessing or using IEX Historical Data, you agree to the IEX Historical Data Terms of Use. https://www.iex.io/legal/hist-data-terms",
+  "collected": "2026-12-22",
+  "bytes": 2690527,
+  "sha256": "1d80103296f7366261c5c37a58906e7349bbf8ead4d17efa53d6986bd1afb150"
+ },
+ "iex/20261215/TLT_20261215.nbt": {
+  "what": "Every IEX quote and trade in TLT, to replay on the app's desk",
+  "source": "https://www.iex.io/products/equities/market-data-connectivity/pcaps",
+  "terms": "Data provided for free by IEX. By accessing or using IEX Historical Data, you agree to the IEX Historical Data Terms of Use. https://www.iex.io/legal/hist-data-terms",
+  "collected": "2026-12-22",
+  "bytes": 2682116,
+  "sha256": "6085d50c0fca51ccbfb0399576c31428e562a517b128aead685ecb0594318bb4"
+ },
+ "iex/20261215/XLF_20261215.nbt": {
+  "what": "Every IEX quote and trade in XLF, to replay on the app's desk",
+  "source": "https://www.iex.io/products/equities/market-data-connectivity/pcaps",
+  "terms": "Data provided for free by IEX. By accessing or using IEX Historical Data, you agree to the IEX Historical Data Terms of Use. https://www.iex.io/legal/hist-data-terms",
+  "collected": "2026-12-22",
+  "bytes": 3555443,
+  "sha256": "7377f91b0422f84d311cd6f0e2bc7c8bd01fed66eff2c12648e913765a50a9ad"
+ },
+ "iex/20261215/every_symbol.parquet": {
+  "what": "One row for each symbol traded on IEX that day",
+  "source": "https://www.iex.io/products/equities/market-data-connectivity/pcaps",
+  "terms": "Data provided for free by IEX. By accessing or using IEX Historical Data, you agree to the IEX Historical Data Terms of Use. https://www.iex.io/legal/hist-data-terms",
+  "collected": "2026-12-22",
+  "bytes": 627040,
+  "sha256": "f2948d9a8e581a595100f35f33c7fe19e255f9d306909484a844f42e648a0586"
+ },
+ "iex/20261215/seconds.parquet": {
+  "what": "IEX's best quote and its trading for 32 symbols, each second from 9:30 to 16:00 New York time",
+  "source": "https://www.iex.io/products/equities/market-data-connectivity/pcaps",
+  "terms": "Data provided for free by IEX. By accessing or using IEX Historical Data, you agree to the IEX Historical Data Terms of Use. https://www.iex.io/legal/hist-data-terms",
+  "collected": "2026-12-22",
+  "bytes": 4900801,
+  "sha256": "de4a6f71ea36386241fc168caac86084bc5f56e01c84cb64b4fd2ba589bb11ee"
+ },
+ "iex/20261215/trades.parquet": {
+  "what": "Every IEX trade in 32 symbols, with the exchange's sale-condition flags",
+  "source": "https://www.iex.io/products/equities/market-data-connectivity/pcaps",
+  "terms": "Data provided for free by IEX. By accessing or using IEX Historical Data, you agree to the IEX Historical Data Terms of Use. https://www.iex.io/legal/hist-data-terms",
+  "collected": "2026-12-22",
+  "bytes": 2477429,
+  "sha256": "9ffac94fb7777d1aedb9f3cf51e143dd759e8a2d1e874811c43d74e0a30614dc"
+ },
+ "iex/20261216/TLT_20261216.nbt": {
+  "what": "Every IEX quote and trade in TLT, to replay on the app's desk",
+  "source": "https://www.iex.io/products/equities/market-data-connectivity/pcaps",
+  "terms": "Data provided for free by IEX. By accessing or using IEX Historical Data, you agree to the IEX Historical Data Terms of Use. https://www.iex.io/legal/hist-data-terms",
+  "collected": "2026-12-22",
+  "bytes": 2784694,
+  "sha256": "9efee6571a6d4176a814073f1fc6a341aa7f9f47321b2a3822a1ecd9c98e974a"
+ },
+ "iex/20261216/XLF_20261216.nbt": {
+  "what": "Every IEX quote and trade in XLF, to replay on the app's desk",
+  "source": "https://www.iex.io/products/equities/market-data-connectivity/pcaps",
+  "terms": "Data provided for free by IEX. By accessing or using IEX Historical Data, you agree to the IEX Historical Data Terms of Use. https://www.iex.io/legal/hist-data-terms",
+  "collected": "2026-12-22",
+  "bytes": 3361132,
+  "sha256": "cef7d7817ed5a7509e6d37894a18d06d0fb1cd397b676fb5bd5a103d6b96c349"
+ },
+ "iex/20261216/every_symbol.parquet": {
+  "what": "One row for each symbol traded on IEX that day",
+  "source": "https://www.iex.io/products/equities/market-data-connectivity/pcaps",
+  "terms": "Data provided for free by IEX. By accessing or using IEX Historical Data, you agree to the IEX Historical Data Terms of Use. https://www.iex.io/legal/hist-data-terms",
+  "collected": "2026-12-22",
+  "bytes": 612755,
+  "sha256": "5f6ca817c559c74f59e9b672203cdad601a227c757a5e07d680f29f842619b29"
+ },
+ "iex/20261216/seconds.parquet": {
+  "what": "IEX's best quote and its trading for 32 symbols, each second from 9:30 to 16:00 New York time",
+  "source": "https://www.iex.io/products/equities/market-data-connectivity/pcaps",
+  "terms": "Data provided for free by IEX. By accessing or using IEX Historical Data, you agree to the IEX Historical Data Terms of Use. https://www.iex.io/legal/hist-data-terms",
+  "collected": "2026-12-22",
+  "bytes": 5074149,
+  "sha256": "27695be696bfb35af72d4c63a5b3cfba92ba857536602436f93f6df9f7f7e146"
+ },
+ "iex/20261216/trades.parquet": {
+  "what": "Every IEX trade in 32 symbols, with the exchange's sale-condition flags",
+  "source": "https://www.iex.io/products/equities/market-data-connectivity/pcaps",
+  "terms": "Data provided for free by IEX. By accessing or using IEX Historical Data, you agree to the IEX Historical Data Terms of Use. https://www.iex.io/legal/hist-data-terms",
+  "collected": "2026-12-22",
+  "bytes": 2858927,
+  "sha256": "65178a8594dc66364cd75be8c5f5ddb09193ce71678cef822fca1f50e3d39ad2"
+ },
+ "iex/20261217/TLT_20261217.nbt": {
+  "what": "Every IEX quote and trade in TLT, to replay on the app's desk",
+  "source": "https://www.iex.io/products/equities/market-data-connectivity/pcaps",
+  "terms": "Data provided for free by IEX. By accessing or using IEX Historical Data, you agree to the IEX Historical Data Terms of Use. https://www.iex.io/legal/hist-data-terms",
+  "collected": "2026-12-22",
+  "bytes": 1698335,
+  "sha256": "08f0a2e04823164e3b8ba0b4e0d2aad245fe7456f8024e8711d67d6a0d85433f"
+ },
+ "iex/20261217/XLF_20261217.nbt": {
+  "what": "Every IEX quote and trade in XLF, to replay on the app's desk",
+  "source": "https://www.iex.io/products/equities/market-data-connectivity/pcaps",
+  "terms": "Data provided for free by IEX. By accessing or using IEX Historical Data, you agree to the IEX Historical Data Terms of Use. https://www.iex.io/legal/hist-data-terms",
+  "collected": "2026-12-22",
+  "bytes": 2346681,
+  "sha256": "defe0eacf54104938440812dc8dde1d8bf48d0736aec420822165d00efa54cb2"
+ },
+ "iex/20261217/every_symbol.parquet": {
+  "what": "One row for each symbol traded on IEX that day",
+  "source": "https://www.iex.io/products/equities/market-data-connectivity/pcaps",
+  "terms": "Data provided for free by IEX. By accessing or using IEX Historical Data, you agree to the IEX Historical Data Terms of Use. https://www.iex.io/legal/hist-data-terms",
+  "collected": "2026-12-22",
+  "bytes": 621980,
+  "sha256": "a15380d778ce608fa0b253faa0c52448fd4f15e8f5681bcd084ca386c5759e70"
+ },
+ "iex/20261217/seconds.parquet": {
+  "what": "IEX's best quote and its trading for 32 symbols, each second from 9:30 to 16:00 New York time",
+  "source": "https://www.iex.io/products/equities/market-data-connectivity/pcaps",
+  "terms": "Data provided for free by IEX. By accessing or using IEX Historical Data, you agree to the IEX Historical Data Terms of Use. https://www.iex.io/legal/hist-data-terms",
+  "collected": "2026-12-22",
+  "bytes": 4827705,
+  "sha256": "da1e8011a104d9c8c4f33ff3ed25c67309116bb998166cc7ac3db6baa34209bf"
+ },
+ "iex/20261217/trades.parquet": {
+  "what": "Every IEX trade in 32 symbols, with the exchange's sale-condition flags",
+  "source": "https://www.iex.io/products/equities/market-data-connectivity/pcaps",
+  "terms": "Data provided for free by IEX. By accessing or using IEX Historical Data, you agree to the IEX Historical Data Terms of Use. https://www.iex.io/legal/hist-data-terms",
+  "collected": "2026-12-22",
+  "bytes": 2814380,
+  "sha256": "78b565bb733c69fb2063b670d57f9584cea38e19edac72e5d2151dddbcc76b69"
+ },
+ "iex/20261218/TLT_20261218.nbt": {
+  "what": "Every IEX quote and trade in TLT, to replay on the app's desk",
+  "source": "https://www.iex.io/products/equities/market-data-connectivity/pcaps",
+  "terms": "Data provided for free by IEX. By accessing or using IEX Historical Data, you agree to the IEX Historical Data Terms of Use. https://www.iex.io/legal/hist-data-terms",
+  "collected": "2026-12-22",
+  "bytes": 1532967,
+  "sha256": "019b2ae5c7b0391d7e1a2241b7175131092de9ef443752167721013bfc6830a3"
+ },
+ "iex/20261218/XLF_20261218.nbt": {
+  "what": "Every IEX quote and trade in XLF, to replay on the app's desk",
+  "source": "https://www.iex.io/products/equities/market-data-connectivity/pcaps",
+  "terms": "Data provided for free by IEX. By accessing or using IEX Historical Data, you agree to the IEX Historical Data Terms of Use. https://www.iex.io/legal/hist-data-terms",
+  "collected": "2026-12-22",
+  "bytes": 2501507,
+  "sha256": "55158d73d125f6a7e1678b07cb28313ca385466d3fb79cb41ebba5a38de59e14"
+ },
+ "iex/20261218/every_symbol.parquet": {
+  "what": "One row for each symbol traded on IEX that day",
+  "source": "https://www.iex.io/products/equities/market-data-connectivity/pcaps",
+  "terms": "Data provided for free by IEX. By accessing or using IEX Historical Data, you agree to the IEX Historical Data Terms of Use. https://www.iex.io/legal/hist-data-terms",
+  "collected": "2026-12-22",
+  "bytes": 613608,
+  "sha256": "febd232e570cb73ec46679499d505d69a258104dc10e15dd241caa4ddbdedce0"
+ },
+ "iex/20261218/seconds.parquet": {
+  "what": "IEX's best quote and its trading for 32 symbols, each second from 9:30 to 16:00 New York time",
+  "source": "https://www.iex.io/products/equities/market-data-connectivity/pcaps",
+  "terms": "Data provided for free by IEX. By accessing or using IEX Historical Data, you agree to the IEX Historical Data Terms of Use. https://www.iex.io/legal/hist-data-terms",
+  "collected": "2026-12-22",
+  "bytes": 4816969,
+  "sha256": "7aa063007fac3ac6ec9f2ccaec62bd8145e024dff9cbd6b69f697613bce80002"
+ },
+ "iex/20261218/trades.parquet": {
+  "what": "Every IEX trade in 32 symbols, with the exchange's sale-condition flags",
+  "source": "https://www.iex.io/products/equities/market-data-connectivity/pcaps",
+  "terms": "Data provided for free by IEX. By accessing or using IEX Historical Data, you agree to the IEX Historical Data Terms of Use. https://www.iex.io/legal/hist-data-terms",
+  "collected": "2026-12-22",
+  "bytes": 2643421,
+  "sha256": "9bb3842b24c8efb34d39d24fb155e0d0d94932b4f395eb743d7a53cb3baa0e0c"
+ },
+ "iex/20261221/SPY_20261221.nbt": {
+  "what": "Every IEX quote and trade in SPY, to replay on the app's desk",
+  "source": "https://www.iex.io/products/equities/market-data-connectivity/pcaps",
+  "terms": "Data provided for free by IEX. By accessing or using IEX Historical Data, you agree to the IEX Historical Data Terms of Use. https://www.iex.io/legal/hist-data-terms",
+  "collected": "2026-12-22",
+  "bytes": 7275112,
+  "sha256": "92b84f3a39c709b8d1939103286618a5e50b6fbbf2553d2c7c9b942f01c72f6a"
+ },
+ "iex/20261221/TLT_20261221.nbt": {
+  "what": "Every IEX quote and trade in TLT, to replay on the app's desk",
+  "source": "https://www.iex.io/products/equities/market-data-connectivity/pcaps",
+  "terms": "Data provided for free by IEX. By accessing or using IEX Historical Data, you agree to the IEX Historical Data Terms of Use. https://www.iex.io/legal/hist-data-terms",
+  "collected": "2026-12-22",
+  "bytes": 1415923,
+  "sha256": "3e9d49973af0aedd05bb4d6405ed1f171faab2ec723ce650df4cf36afc23f58b"
+ },
+ "iex/20261221/XLF_20261221.nbt": {
+  "what": "Every IEX quote and trade in XLF, to replay on the app's desk",
+  "source": "https://www.iex.io/products/equities/market-data-connectivity/pcaps",
+  "terms": "Data provided for free by IEX. By accessing or using IEX Historical Data, you agree to the IEX Historical Data Terms of Use. https://www.iex.io/legal/hist-data-terms",
+  "collected": "2026-12-22",
+  "bytes": 2015106,
+  "sha256": "7045c27a63f80269dfebc808bb49153ec858e662bb02f25a12be120d1b2ab393"
+ },
+ "iex/20261221/every_symbol.parquet": {
+  "what": "One row for each symbol traded on IEX that day",
+  "source": "https://www.iex.io/products/equities/market-data-connectivity/pcaps",
+  "terms": "Data provided for free by IEX. By accessing or using IEX Historical Data, you agree to the IEX Historical Data Terms of Use. https://www.iex.io/legal/hist-data-terms",
+  "collected": "2026-12-22",
+  "bytes": 617033,
+  "sha256": "5e3ba77785c5b4acca50c7f8eff56271ea489063e8273abbec821da8134bf693"
+ },
+ "iex/20261221/seconds.parquet": {
+  "what": "IEX's best quote and its trading for 32 symbols, each second from 9:30 to 16:00 New York time",
+  "source": "https://www.iex.io/products/equities/market-data-connectivity/pcaps",
+  "terms": "Data provided for free by IEX. By accessing or using IEX Historical Data, you agree to the IEX Historical Data Terms of Use. https://www.iex.io/legal/hist-data-terms",
+  "collected": "2026-12-22",
+  "bytes": 4599347,
+  "sha256": "8ff21a2fd5c972e60b597a9dc718c925691af61b59d12d924d9ce102f131c504"
+ },
+ "iex/20261221/trades.parquet": {
+  "what": "Every IEX trade in 32 symbols, with the exchange's sale-condition flags",
+  "source": "https://www.iex.io/products/equities/market-data-connectivity/pcaps",
+  "terms": "Data provided for free by IEX. By accessing or using IEX Historical Data, you agree to the IEX Historical Data Terms of Use. https://www.iex.io/legal/hist-data-terms",
+  "collected": "2026-12-22",
+  "bytes": 2160844,
+  "sha256": "f1157f81ac3562a85433164e65e2a2f608bc1dc3b6f20054b61876462623d03c"
+ },
+ "wikipedia_views.csv": {
+  "what": "Daily readers of twelve English Wikipedia articles since July 2015",
+  "source": "https://wikimedia.org/api/rest_v1/metrics/pageviews/per-article/en.wikipedia/all-access/user/{}/daily/20150701/20261222",
+  "terms": "CC0, no conditions. https://dumps.wikimedia.org/other/analytics/",
+  "collected": "2026-12-22",
+  "bytes": 268216,
+  "sha256": "72568824d1904129bcdb5a30ea6962a20e0dba08f9fc49f65a6aa576b49d1620"
+ }
+}

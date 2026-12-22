@@ -1,5 +1,7 @@
 # Northbook
 
+> **Research branch.** It adds collected market data, the scripts that collected it, and tests of the lab's claims on it. Start with [the data](data/open/README.md) or [the results](runs/real/README.md). The paper orders for each open are fixed beforehand by the fingerprints in [runs/forward](runs/forward/SHA256SUMS). Replaying recorded days needs the app update that goes to `main` separately.
+
 A quant research lab: ten market models, an order-book simulator, an Interactive Brokers connection that follows IBKR Canada's rules, and a backtester that measures how often it fools itself.
 
 **Result.** 31 daily trading ideas were tested on 22 US-listed funds, 2009 to 2026, after IBKR Canada costs. None survived. One beat the luck bar in the research years (to 2021) and failed in the held-back years (2022 on). An independent audit then showed that its research result was mostly market exposure the hedge had missed.
