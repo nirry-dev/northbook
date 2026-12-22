@@ -62,6 +62,25 @@ CRYPTO = dict(
     size=1000, fee=80.0,
 )
 
+OTHER = dict(
+    data="Daily readers of Wikipedia articles since July 2015 and futures positions published by the CFTC since June 2006, against Ken French's US market factor (to 31 October 2026), "
+         "the Federal Reserve's exchange rates and a 10-year Treasury repriced from its yield.",
+    tests=dict(
+        worry=dict(claim="US shares do worse in the week after more people read about recessions and crashes", sign=-1, asset="shares",
+                   pages=["Recession", "Stock_market_crash", "Bear_market", "Financial_crisis", "Unemployment"]),
+        interest=dict(claim="US shares do worse in the week after more people read about the stock market", sign=-1, asset="shares",
+                      pages=["Stock_market", "S&P_500", "Dow_Jones_Industrial_Average", "Investment"]),
+        managers=dict(claim="US shares do better while asset managers hold unusually many S&P 500 futures", sign=1, asset="shares", who="asset_mgr", market="S&P 500 e-mini"),
+        funds=dict(claim="US shares do worse while hedge funds hold unusually many S&P 500 futures", sign=-1, asset="shares", who="lev_money", market="S&P 500 e-mini"),
+        funds_fx=dict(claim="The Canadian dollar, euro and yen do worse while hedge funds hold unusually many of them", sign=-1, asset="currencies", who="lev_money"),
+        funds_bonds=dict(claim="10-year Treasuries do worse while hedge funds hold unusually many of their futures", sign=-1, asset="bonds", who="lev_money", market="10-year Treasury note"),
+    ),
+    signal="Readers: the last week's total is above the average of the three weeks before it. Positions: long less short, as a share of open interest, is above its median of the past three years.",
+    timing="Weeks run from Monday's close to the next Monday's close. A week's readers are counted to Sunday. Positions are Tuesday's, published on Friday and used on the Monday after.",
+    left_out="Weeks when a government shutdown delayed the CFTC's reports: October 2013, 22 December 2018 to 8 March 2019, and 1 October 2025 to 31 January 2026.",
+    passes="Mean return after a signal less the mean return without one has the claimed sign and a Newey-West t-statistic above 2.4, which luck would give one of six ideas about 1 time in 20",
+)
+
 
 def digest():
-    return hashlib.sha256(json.dumps([EXPLORE, HELD, FUNDS, WARM, TICKS, OLD, CRYPTO], sort_keys=True).encode()).hexdigest()[:12]
+    return hashlib.sha256(json.dumps([EXPLORE, HELD, FUNDS, WARM, TICKS, OLD, CRYPTO, OTHER], sort_keys=True).encode()).hexdigest()[:12]

@@ -12,30 +12,16 @@ import re
 import zipfile
 import numpy as np
 import pandas as pd
-import requests
 from numba import njit
 from ..lab import daily, registry, stats
-from ..lab.prices import AGENT, H15, ROOT
+from ..collect.public import fed_fx, fed_rates, get
+from ..lab.prices import ROOT
 from ..models import garch, hawkes, hmm
 from . import plan
 
-RAW = ROOT / "data" / "public"
 FRENCH = "https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp/"
-H10 = "https://www.federalreserve.gov/datadownload/Output.aspx?rel=H10&filetype=zip"
-FX = dict(CAD="RXI_N.B.CA", GBP="RXI$US_N.B.UK", JPY="RXI_N.B.JA", CHF="RXI_N.B.SZ")
 END = "2005-05-31"
 WARM, REFIT, WINDOW, START, BAND, COST = daily.WARM, daily.REFIT, daily.WINDOW, daily.START, 0.01, 3e-4
-
-
-def get(name, url):
-    """A download, kept on this computer."""
-    f = RAW / name
-    if not f.exists():
-        RAW.mkdir(parents=True, exist_ok=True)
-        r = requests.get(url, headers=AGENT, timeout=120)
-        r.raise_for_status()
-        f.write_bytes(r.content)
-    return f.read_bytes()
 
 
 def french(name, url):
@@ -55,30 +41,25 @@ def treasury(y, years):
     return price - 1 + y0 * 2 / 252
 
 
-def currencies():
-    """US dollars for one unit of each currency."""
-    x = zipfile.ZipFile(io.BytesIO(get("h10.zip", H10))).read("H10_data.xml").decode()
-    out = {}
-    for k, name in FX.items():
-        s = x[x.index(f'SERIES_NAME="{name}"'):]
-        s = s[:s.index("</kf:Series>")]
-        d = pd.Series({t: float(v) for v, t in re.findall(r'OBS_VALUE="([-\d.]+)" TIME_PERIOD="([\d-]+)"', s) if float(v) > 0})
-        d.index = pd.to_datetime(d.index)
-        out[k] = d if "$US" in name else 1 / d
-    return pd.DataFrame(out)
+def rate(k, days):
+    """Daily change of a currency against the US dollar, on the given days."""
+    c = fed_fx()[0][k].dropna()
+    c.index = pd.to_datetime(c.index)
+    return c.reindex(c.index.union(days)).ffill().reindex(days).pct_change(fill_method=None)
 
 
-def load():
+def load(end=END):
     f = french("ff3.zip", FRENCH + "F-F_Research_Data_Factors_daily_CSV.zip")
     ind = french("ind10.zip", FRENCH + "10_Industry_Portfolios_daily_CSV.zip").reindex(f.index)
-    t = get("h15.csv", H15).decode()
-    y = pd.read_csv(io.StringIO(t[t.index('"Time Period"'):]), index_col=0, na_values="ND")
+    y = fed_rates()[0]
     y.index = pd.to_datetime(y.index)
     on = lambda d: d.reindex(d.index.union(f.index)).ffill().reindex(f.index)
-    more = {f"UST{n}": treasury(on(y[f"RIFLGFCY{n:02}_N.B"].astype(float).dropna()), n) - f.RF for n in (2, 5, 10)}
-    fx = on(currencies()).pct_change(fill_method=None)
+    more = {f"UST{n}": treasury(on(y[f"{n}-year"].astype(float).dropna()), n) - f.RF for n in (2, 5, 10)}
+    c = fed_fx()[0][["CAD", "GBP", "JPY", "CHF"]]
+    c.index = pd.to_datetime(c.index)
+    fx = on(c).pct_change(fill_method=None)
     x = pd.concat([f["Mkt-RF"].rename("MKT"), ind.sub(f.RF, axis=0), pd.DataFrame(more), fx], axis=1)
-    return f[:END], ind[:END], x[:END]
+    return f[:end], ind[:end], x[:end]
 
 
 # --- the lab's models, on any set of columns

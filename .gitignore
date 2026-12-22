@@ -20,7 +20,8 @@ data/iex_try/
 data/kraken/
 data/tapes/
 data/replay/
-data/public/
+data/raw/
+data/open/
 data/*.txt
 data/paper/
 data/grid/
