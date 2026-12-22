@@ -573,6 +573,10 @@ fn option_prices_agree_with_the_textbook() {
     // IBKR Canada: US$0.65 a contract, US$1 at least, plus the assumed exchange and clearing fees.
     assert!((options::fee(1.0, 2.0) - 1.10).abs() < 1e-9 && (options::fee(10.0, 2.0) - 7.5).abs() < 1e-9 && (options::fee(10.0, 0.04) - 3.5).abs() < 1e-9);
     assert_eq!(options::label(&Opt { expiry: "20270115".into(), strike: 605.0, call: true }), "Jan 15 605 call");
+    // What practice orders pay to get in and out: measured where it could be, and the same share for any other stock.
+    assert!(options::SPREADS.windows(2).all(|w| w[0].0 < w[1].0) && options::SPREADS.iter().all(|s| s.1 > 0.0 && s.2 >= 0.01));
+    assert_eq!(["AAPL", "TLT", "SPY", "SIM"].map(|s| (100.0 * options::spread(s, 10.0, false)).round()), [100.0, 40.0, 10.0, 140.0]);
+    assert_eq!(options::spread("AAPL", 0.2, false), 0.11);
     assert_eq!((options::pick([590.0, 600.0, 612.0], 600.0, 0.02, true), options::pick([590.0, 600.0, 612.0], 600.0, 0.02, false)), (Some(612.0), Some(590.0)));
 }
 

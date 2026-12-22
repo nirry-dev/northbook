@@ -142,7 +142,7 @@ fn live(ui: &mut Ui, w: &mut World, proof: &str) -> Option<Tab> {
     });
     if o.with.options {
         ui.label(small(if o.route == Route::Practice {
-            "A buy signal buys a call, a sell signal buys a put. You can lose what you pay and no more. Practice prices come from a model that charges a fifth more movement than it expects, about what S&P 500 options have cost."
+            "A buy signal buys a call, a sell signal buys a put. You can lose what you pay and no more. Practice prices come from a model that charges a fifth more movement than it expects, about what S&P 500 options have cost. Spreads are mostly from early 2024 and may well be wider now."
         } else {
             "A buy signal buys a call, a sell signal buys a put. You can lose what you pay and no more. IBKR lists and quotes the contracts, and live quotes need its options data subscription."
         }));

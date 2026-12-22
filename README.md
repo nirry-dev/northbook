@@ -55,7 +55,7 @@ A signal is an alert set to buy, sell, trade the 30-second forecast or close a p
 | Leave it in TWS | The order appears in TWS unsent, and you press Transmit there |
 | Send it at once | The order goes to the paper account when it passes every check. This turns itself off each time the app starts |
 
-- **Shares or options.** With "Calls and puts" a buy signal buys a call and a sell signal buys a put, at the expiry and strike you choose. Options are never sold short, so the most a position can lose is what was paid. Practice uses model prices, since no free source quotes options live, and charges a fifth more movement than it expects, about what S&P 500 options have cost.
+- **Shares or options.** With "Calls and puts" a buy signal buys a call and a sell signal buys a put, at the expiry and strike you choose. Options are never sold short, so the most a position can lose is what was paid. Practice uses model prices, since no free source quotes options live. It charges a fifth more movement than it expects, about what S&P 500 options have cost, and the spreads that 32 stocks and funds had in early 2024 (AAPL's are from October 2026, when they were wider).
 - **Better timing.** A buy or sell of shares can wait up to a minute until the 30-second forecast says the price is about to move against it. On two recorded days at the best US prices that saved 0.15¢ a share, averaged over 17 funds. On SPY and IWM it saved nothing that can be measured.
 - **Your limits** cover the size of one order and one position, orders a day and the day's loss. They are checked before anything is sent. Orders that reduce a position skip those limits.
 - **Every order is a limit order for the day**, written to `orders.jsonl` before it is sent. After a lost connection the app asks IBKR what happened and never sends anything twice.
@@ -113,7 +113,7 @@ To try the connection without an account, start the stand-in gateway, then the s
 
 ## Real data
 
-Everything above runs on a simulated market or on daily prices. `northbook/real` tests the same claims on real quotes from two exchanges and at the best prices in the country, on a day of SPY options, on prices from 1929 to 2005, on live crypto prices and on data scraped from the web. Each claim, its measure and its pass mark were committed in [plan.py](northbook/real/plan.py) before the test data was opened. **[Results](runs/real/README.md)**
+Everything above runs on a simulated market or on daily prices. `northbook/real` tests the same claims on real quotes from two exchanges and at the best prices in the country, on the options of 32 stocks and funds, on prices from 1929 to 2005, on live crypto prices and on data scraped from the web. Each claim, its measure and its pass mark were committed in [plan.py](northbook/real/plan.py) before the test data was opened. **[Results](runs/real/README.md)**
 
 ```powershell
 .venv\Scripts\python.exe -m northbook.collect.iex                  # every IEX quote and trade of the last five days, about 10 GB a day to read
@@ -121,10 +121,12 @@ Everything above runs on a simulated market or on daily prices. `northbook/real`
 .venv\Scripts\python.exe -m northbook.collect.nasdaq 20251208      # every order on Nasdaq for a sample day, 5 to 18 GB to read
 .venv\Scripts\python.exe -m northbook.collect.nyse 20260701        # the best national prices and every US trade for a sample day, about 15 GB to read
 .venv\Scripts\python.exe -m northbook.collect.options              # SPY option quotes for one day
+.venv\Scripts\python.exe -m northbook.collect.orats                # quotes for the options of 32 stocks and funds
 .venv\Scripts\python.exe -m northbook.collect.public               # Fed, Bank of Canada, CFTC and Wikipedia
 .venv\Scripts\python.exe -m northbook.collect.kraken --hours 1     # live crypto order books
 .venv\Scripts\python.exe -m northbook.real.ticks --explore         # score the models; northbook/real/ticks.py says how to replay the days first
 .venv\Scripts\python.exe -m northbook.real.options                 # what SPY options cost against what the app assumed
+.venv\Scripts\python.exe -m northbook.real.stock_options           # the same for 31 other stocks and funds
 .venv\Scripts\python.exe -m northbook.real.old                     # daily ideas on 1929 to 2005
 .venv\Scripts\python.exe -m northbook.real.other                   # scraped signals
 .venv\Scripts\python.exe -m northbook.real.live --hours 1          # paper trade crypto, then --score
@@ -136,6 +138,7 @@ Everything above runs on a simulated market or on daily prices. `northbook/real`
 | [IEX](https://www.iex.io/legal/hist-data-terms) | Every quote and trade on its own exchange, the next morning (sometimes after the open), for five days | Yes, with its credit line |
 | [Nasdaq's sample days](https://emi.nasdaq.com/ITCH/Nasdaq%20ITCH/) | Every order on its exchange, for more than twenty days since 2019 | I found no conditions, so I don't |
 | [Nasdaq's options sample](https://emi.nasdaq.com/Options/) | The best quotes for most SPY options on one day in 2024 | I found no conditions, so I don't |
+| [ORATS's samples](https://orats.com/university/historical-data) | Quotes for every US stock option near the close of one day in 2024, and for AAPL's every minute of one day in 2026 | I found no conditions, so I don't |
 | [NYSE's sample days](https://ftp.nyse.com/Historical%20Data%20Samples/) | The best national prices and every US trade on two days in July 2026 | They are samples for review, so I don't |
 | Federal Reserve, CFTC | Treasury yields, exchange rates, futures positions | Yes, public domain |
 | Bank of Canada, Wikipedia page views | Exchange rates, daily readers | Yes, the bank asks for credit |

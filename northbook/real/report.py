@@ -132,6 +132,17 @@ def options(d):
         row(T["dearer"]["claim"], f"For {q['choices']} of {q['of']} choices, and typically {q['times']:.1f} times as much: ${q['option']:.2f} in and out against ${q['shares']:.2f}", q["passes"])])
 
 
+def stock_options(d):
+    T, R = plan.STOCK_OPTIONS["tests"], d["results"]
+    p, q, s = R["others"], R["others_dearer"], R["still"]
+    cents = lambda v: f"{100 * v:.0f} cents"
+    a, b = (dt.date.fromisoformat(d[k]) for k in ("day", "later"))
+    return dict(title="What options on other stocks cost to trade", data=f"Quotes sampled by ORATS for {p['contracts']} calls and puts on {p['symbols']} stocks and funds near the close of {a.day} {a:%B %Y}, and for AAPL's all through {b.day} {b:%B %Y}. ORATS does not say which exchanges they cover, but SPY's agree with the national best quotes above. The app's practice orders now charge what those days showed, and for AAPL the wider of the two, which the plan had not foreseen", rows=[
+        row(T["others"]["claim"], f"For {share(p['covered'], 0)} of them. The typical real spread was {cents(p['spread'])}, {share(p['part'])} of the price", p["passes"]),
+        row(T["others_dearer"]["claim"], f"For {share(q['dearer'])} of them, and typically {q['times']:.1f} times as much: ${q['option']:.2f} in and out against ${q['shares']:.2f}", q["passes"]),
+        row(T["still"]["claim"], f"For {round(s['covered'] * s['contracts'])} of {s['contracts']} contracts. AAPL's typical spread was {cents(s['spread'])}, {share(s['part'])} of the price, against {share(d['table']['AAPL']['part'])} in {a.year}", s["passes"])])
+
+
 def crypto(d):
     rows = []
     for k in ("pressure", "catch_up"):
@@ -147,7 +158,7 @@ def crypto(d):
 
 
 def build():
-    out = dict(sections=[f(d) for f, d in ((nbbo, got("nbbo")), (ticks, got("ticks")), (nasdaq, got("nasdaq")), (options, got("options")), (crypto, got("crypto")), (old, got("old")), (other, got("other"))) if d])
+    out = dict(sections=[f(d) for f, d in ((nbbo, got("nbbo")), (ticks, got("ticks")), (nasdaq, got("nasdaq")), (options, got("options")), (stock_options, got("stock_options")), (crypto, got("crypto")), (old, got("old")), (other, got("other"))) if d])
     for s in out["sections"]:
         for r in s["rows"]:
             r["claim"] = r["claim"][0].upper() + r["claim"][1:]

@@ -9,14 +9,29 @@ pub const YEAR: f64 = 252.0 * 23400.0;
 /// 1990 to 2007 (Eraker, The Volatility Premium).
 pub const RICH: f64 = 1.2;
 
+/// What the options of 31 stocks and funds cost to trade on 3 January 2024: the share of the price that covers 90% of the
+/// contracts offered here, and the smallest spread seen, in dollars a share. AAPL's are from 1 October 2026, when they were
+/// wider (northbook/real/stock_options.py).
+pub const SPREADS: [(&str, f64, f64); 31] = [
+    ("AAPL", 0.10, 0.11), ("AMD", 0.04, 0.02), ("AMZN", 0.03, 0.01), ("DBC", 0.67, 0.05), ("EEM", 0.07, 0.02),
+    ("EFA", 0.11, 0.02), ("EWA", 0.36, 0.10), ("EWC", 0.12, 0.03), ("GLD", 0.04, 0.02), ("IEF", 0.25, 0.04),
+    ("IWM", 0.03, 0.02), ("JPM", 0.04, 0.03), ("LQD", 0.10, 0.03), ("META", 0.03, 0.02), ("MSFT", 0.03, 0.02),
+    ("NVDA", 0.02, 0.10), ("QQQ", 0.02, 0.01), ("SHOP", 0.03, 0.02), ("SLV", 0.03, 0.01), ("TLT", 0.04, 0.01),
+    ("TSLA", 0.02, 0.05), ("XLB", 0.16, 0.05), ("XLE", 0.04, 0.01), ("XLF", 0.05, 0.01), ("XLI", 0.13, 0.02),
+    ("XLK", 0.05, 0.03), ("XLP", 0.27, 0.02), ("XLU", 0.08, 0.02), ("XLV", 0.09, 0.01), ("XLY", 0.06, 0.03),
+    ("XOM", 0.04, 0.02),
+];
+/// The same share over all of them together, for any other stock.
+pub const REST: f64 = 0.14;
+
 /// Bid-ask spread a practice order pays on an option worth `price`, dollars a share; `inside` is in the money.
-/// For SPY it covers the worst of the twelve choices on a real day (northbook/real/options.py). The rest is assumed.
+/// For SPY it covers the worst of the twelve choices on a real day in 2024 (northbook/real/options.py).
 pub fn spread(symbol: &str, price: f64, inside: bool) -> f64 {
-    match (symbol, inside) {
-        ("SPY", false) => (0.01 * price).max(0.01),
-        ("SPY", true) => (0.03 * price).max(0.01),
-        _ => (0.02 * price).max(0.02),
+    if symbol == "SPY" {
+        return ((if inside { 0.03 } else { 0.01 }) * price).max(0.01);
     }
+    let (share, least) = SPREADS.iter().find(|s| s.0 == symbol).map_or((REST, 0.02), |s| (s.1, s.2));
+    (share * price).max(least)
 }
 
 /// Clearing, regulatory and exchange fees per contract, US$. Assumed: they vary by exchange.

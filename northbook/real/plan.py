@@ -116,6 +116,8 @@ STOCK_OPTIONS = dict(
     ),
     decides="If the first test fails, each of the 31 gets its own assumption: the share of the price, in whole percents, that covers 90% of its contracts, and at least the smallest spread seen. "
             "Any other stock gets the share that covers 90% of the contracts of all 31. If the third fails, the app says that these costs may be too low.",
+    changed="22 December 2026 at 03:09, after the results: ORATS does not say whether its quotes are the best across all exchanges. SPY's agree with the national best quotes in the sample above. "
+            "AAPL's assumption takes the wider of its two days, which this plan did not foresee",
     added="22 December 2026 at 03:05 New York time, before either file was downloaded. I knew the first file's column names and nothing of its numbers",
 )
 
