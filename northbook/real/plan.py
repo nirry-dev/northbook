@@ -1,0 +1,52 @@
+"""What each test on real data claims and what would count as passing, fixed before the test data was opened.
+
+The digest of this file is stored with every result, so a later change shows.
+"""
+import hashlib
+import json
+
+EXPLORE = ("20261214", "20261215", "20261216")          # looked at freely
+HELD = ("20261217", "20261218", "20261221")             # opened once, after this file was committed
+FUNDS = ("EFA", "EWA", "EEM", "IEF", "LQD", "TLT", "XLE", "XLB", "XLF", "XLP", "XLU", "SLV", "EWC", "DBC", "XLY", "XLV", "IWM")
+WARM = 3700                                             # seconds after 9:30 before anything is scored
+
+TICKS = dict(
+    data="IEX's own quotes and trades (HIST TOPS), 9:30 to 16:00. Funds are those whose IEX spread was two cents or less in over 90% of seconds on every explored day.",
+    why_funds="On the other names IEX's best quotes are often far from the market's, so their mid price is not a price.",
+    blocks="Half-hour blocks shared by all funds, resampled 5,000 times. A bound is the lowest or highest 5%.",
+    tests=dict(
+        skill=dict(claim="The 30-second forecast beats 'no change' on real quotes",
+                   measure="R-squared against zero change, averaged over fund-days", passes="lower bound above 0"),
+        pays=dict(claim="Trading the forecast pays when it is larger than the cost of trading",
+                  measure="Every second with no trade on: if the forecast is larger than the spread plus fees both ways, trade 100 shares at the quote and leave 30 seconds later at the quote",
+                  passes="at least 30 trades, and a mean result after costs with a lower bound above 0"),
+        maker=dict(claim="The default market maker earns more than its fees", measure="Net result per fund-day of the desk's default maker", passes="lower bound of the mean above 0"),
+        maker_gross=dict(claim="Before fees, the default maker earns the spread it quotes", measure="The same with fees added back", passes="lower bound of the mean above 0"),
+        stress=dict(claim="Standing down when stress is likely improves the maker", measure="Net result with the rule less net result without it", passes="lower bound of the mean above 0"),
+        flow_now=dict(claim="Order flow at the best quotes explains most of the price move in the same 10 seconds", measure="R-squared by fund and day", passes="above 0.5 on more than half of the funds on every held-back day"),
+        flow_next=dict(claim="Order flow says almost nothing about the next 10 seconds", measure="R-squared by fund and day", passes="below 0.02 on more than half of the funds on every held-back day"),
+        lead=dict(claim="SPY's move in the last second predicts the next five seconds of the other funds", measure="Slope fitted on the explored days, R-squared on the held-back ones, averaged over fund-days", passes="lower bound above 0"),
+        tuned=dict(claim="Market-maker settings that did best on the explored days beat the defaults", measure="Net result less the default maker's, per fund-day", passes="lower bound of the mean above 0"),
+        tuned_pays=dict(claim="Those settings earn more than their fees", measure="Net result per fund-day", passes="lower bound of the mean above 0"),
+    ),
+    tuned_grid=[dict(gamma=g, lots=n) for g in (0.003, 0.01, 0.03, 0.1) for n in (1, 3)],
+    tuned_pick=dict(gamma=0.1, lots=1),                 # best of the eight on the explored days: it lost US$183 a fund-day, the default US$792
+    fees="IBKR Canada tiered: US$0.0065 a share to take liquidity, as in the desktop app, plus the fees on sales",
+)
+
+OLD = dict(
+    data="Ken French's daily US market factor and ten industry portfolios from July 1926, Treasury yields from the Federal Reserve from 1962 and its exchange rates "
+         "from 1971, all to 31 May 2005. The first study's prices begin the next day, so none of its ideas has seen these years.",
+    ideas=("T63G", "T63S", "T126G", "T126S", "T252G", "T252S", "R1", "R5", "R10", "S126", "S252", "G30", "G50", "G70", "VG", "VS", "M1", "H80", "H90"),
+    left_out="Pairs, overnight, order flow, ridge and Bayes blend need prices or volumes that do not exist for these years.",
+    timing="Decide at the close, trade at the next close, earn from there. The first study traded at the next open, but these files hold closing returns only.",
+    same="Parameters, yearly refits, the 1% no-trade band and the market hedge are those of northbook/lab/daily.py.",
+    trend="The market, ten industries, the 2, 5 and 10-year Treasury (repriced from its yield) and the Canadian dollar, pound, yen and franc (without interest), each from the day it exists.",
+    cost="3 basis points of every dollar traded, about what the first study charged. Real costs before 1975 were many times that.",
+    passes="Newey-West t-statistic above 2.8 after costs and the hedge, which luck would give the best of 19 ideas about 1 time in 20, and a positive result in at least two of three equal eras",
+    known="Published studies found trend, turn-of-month and volatility effects in data that overlap these years. A pass checks an old finding. It is not a discovery.",
+)
+
+
+def digest():
+    return hashlib.sha256(json.dumps([EXPLORE, HELD, FUNDS, WARM, TICKS, OLD], sort_keys=True).encode()).hexdigest()[:12]
