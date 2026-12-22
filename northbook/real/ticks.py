@@ -4,7 +4,7 @@
   the same again with GAMMA=0.1 LOTS=1 set and data/replay_tuned as the folder
   python -m northbook.real.ticks --explore
   python -m northbook.real.ticks                 the held-back days, once the plan is committed
-  the last two with --nasdaq for the days from Nasdaq
+  the last two with --nasdaq for the days from Nasdaq, and the last with --nbbo for the national prices
 """
 import argparse
 import json
@@ -118,13 +118,14 @@ def _lead(a, s):
     return x[k], y[k]
 
 
-def score(days, tuned=None, explore=plan.EXPLORE):
+def score(days, tuned=None, explore=plan.EXPLORE, national=False):
+    """`national`: the quotes are already the best of all exchanges, so midpoint trades add nothing."""
     slopes = lead_slopes(explore)
     R = {k: [] for k in ("skill", "pays", "timing", "skill_mid", "timing_mid", "maker", "maker_gross", "stress", "lead", "tuned", "tuned_pays")}
     table, flow = {}, {}
     for d in days:
         flow[d] = [], []
-        mids = midpoints(d)
+        mids = None if national else midpoints(d)
         for f in plan.FUNDS:
             x = day(f, d)
             if x is None:
@@ -140,7 +141,7 @@ def score(days, tuned=None, explore=plan.EXPLORE):
             gain = np.bincount(b, (yy ** 2 - (yy - a) ** 2) / tot)
             size = np.bincount(b, yy ** 2 / tot)
             R["skill"] += [(d, 1800 * i, gain[i], size[i]) for i in np.unique(b)]
-            p, q = soon(mids[f], sec), soon(mids[f], sec + HOLD)
+            p, q = (soon(mids[f], sec), soon(mids[f], sec + HOLD)) if mids else (np.zeros(1), np.zeros(1))
             both = (p >= 0) & (q > p)
             if both.sum() >= 100:
                 u, z = (mids[f][1][q] - mids[f][1][p])[both], a[both]
@@ -153,10 +154,11 @@ def score(days, tuned=None, explore=plan.EXPLORE):
             for buy in (True, False):
                 s, saved, w = timed(x, buy)
                 R["timing"] += [(d, a, v, 1.0) for a, v in zip(s, saved)]
-                p, q = soon(mids[f], s + 1), soon(mids[f], s + w + 1)
-                both = (p >= 0) & (q >= 0) & (w > 0)
-                R["timing_mid"] += [(d, a, v, 1.0) for a, v in zip(s[both], (1 if buy else -1) * (mids[f][1][p] - mids[f][1][q])[both])]
                 waits.append(w.mean())
+                if mids:
+                    p, q = soon(mids[f], s + 1), soon(mids[f], s + w + 1)
+                    both = (p >= 0) & (q >= 0) & (w > 0)
+                    R["timing_mid"] += [(d, a, v, 1.0) for a, v in zip(s[both], (1 if buy else -1) * (mids[f][1][p] - mids[f][1][q])[both])]
             net, fees, free = x["gate_net"], x["gate_fees"], x["free_net"]
             alt = day(f, d, REPLAY.parent / "replay_tuned") if tuned else None
             ends = [i for i in range(len(net)) if (i + 1) % 1800 == 0 or i == len(net) - 1]
@@ -184,7 +186,8 @@ def score(days, tuned=None, explore=plan.EXPLORE):
                                                 flow=flow[d][0][-1], flow_next=flow[d][1][-1], spread=float(np.median((x["ask"] - x["bid"])[k]))))
     res = {k: bound(v) for k, v in R.items() if v or k == "pays"}
     res["pays"]["trades"] = len(R["pays"])
-    res["timing_mid"]["orders"] = len(R["timing_mid"])
+    if "timing_mid" in res:
+        res["timing_mid"]["orders"] = len(R["timing_mid"])
     res["timing"].update(orders=len(R["timing"]), waits=float(np.mean([q["waits"] for v in table.values() for q in v])))
     res["flow_now"] = {d: [float(np.median(v[0])), int(sum(q > 0.5 for q in v[0])), len(v[0])] for d, v in flow.items() if v[0]}
     res["flow_next"] = {d: [float(np.median(v[1])), int(sum(q < 0.02 for q in v[1])), len(v[1])] for d, v in flow.items() if v[1]}
@@ -201,15 +204,21 @@ def main():
     a = argparse.ArgumentParser()
     a.add_argument("--explore", action="store_true")
     a.add_argument("--nasdaq", action="store_true")
+    a.add_argument("--nbbo", action="store_true")
     a = a.parse_args()
-    explore, held = (plan.NASDAQ["explore"], plan.NASDAQ["held"]) if a.nasdaq else (plan.EXPLORE, plan.HELD)
+    if a.explore and a.nbbo:
+        raise SystemExit("The national days are for the one scoring run only")
+    explore, held = (plan.NASDAQ["explore"], plan.NBBO["days"] if a.nbbo else plan.NASDAQ["held"]) if a.nasdaq or a.nbbo else (plan.EXPLORE, plan.HELD)
     days = explore if a.explore else held
-    res, table = score(days, plan.TICKS["tuned_pick"], explore)
+    res, table = score(days, None if a.nbbo else plan.TICKS["tuned_pick"], explore, a.nbbo)
+    if a.nbbo:
+        res = {k: res[k] for k in plan.NBBO["tests"]}
+        table = {f: [{k: v for k, v in x.items() if k not in ("net", "fees", "fills")} for x in t] for f, t in table.items()}
     for k, v in res.items():
         print(f"{k:12}", json.dumps({x: round(y, 4) if isinstance(y, float) else y for x, y in v.items()}))
     if not a.explore:
         OUT.mkdir(parents=True, exist_ok=True)
-        (OUT / ("nasdaq.json" if a.nasdaq else "ticks.json")).write_text(json.dumps(dict(plan=plan.digest(), days=[d for d in days if day("SPY", d)], results=res, funds=table), indent=1))
+        (OUT / ("nbbo.json" if a.nbbo else "nasdaq.json" if a.nasdaq else "ticks.json")).write_text(json.dumps(dict(plan=plan.digest(), days=[d for d in days if day("SPY", d)], results=res, funds=table), indent=1))
 
 
 if __name__ == "__main__":

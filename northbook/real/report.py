@@ -38,9 +38,9 @@ def share(v, n=1):
     return f"{100 * v:.{n}f}%"
 
 
-def ticks(d):
+def ticks(d, title="The desk's models on recorded US quotes", source="every quote and trade on the IEX exchange", outside="prices outside IEX"):
     R, T = d["results"], plan.TICKS["tests"]
-    c = lambda k: T[k]["claim"]
+    c = lambda k: T[k]["claim"].replace("prices outside IEX", outside)
     p = R["pays"]
     flow = lambda k: [v[0] for v in R[k]["days"].values()]
     many = lambda k: f"Typically {share(min(flow(k)), 0 if k == 'flow_now' else 1)} to {share(max(flow(k)), 0 if k == 'flow_now' else 1)} of it, by day"
@@ -50,7 +50,7 @@ def ticks(d):
     more = lambda k: f"A difference of ${R[k]['mean']:,.0f} a fund a day, between ${R[k]['low']:,.0f} and ${R[k]['high']:,.0f}".replace("$-", "−$")
     pick = plan.TICKS["tuned_pick"]
     days = [dt.datetime.strptime(x, "%Y%m%d") for x in d["days"]]
-    return dict(title="The desk's models on recorded US quotes", data=f"17 funds, every quote and trade on the IEX exchange, {' and '.join([', '.join(str(x.day) for x in days[:-1]), str(days[-1].day)])} December 2026", rows=[
+    return dict(title=title, data=f"17 funds, {source}, {' and '.join([', '.join(str(x.day) for x in days[:-1]), str(days[-1].day)])} December {days[-1].year}", rows=[
         row(c("skill"), r2("skill"), R["skill"]["passes"], R["skill"]),
         row(c("pays"), cents(p), p["passes"], p if p["trades"] else None),
         row(c("timing"), f"It saved {R['timing']['mean']:.2f} cents a share, between {R['timing']['low']:.2f} and {R['timing']['high']:.2f}, for a wait of {R['timing']['waits']:.0f} seconds"
@@ -66,6 +66,10 @@ def ticks(d):
         row(c("stress"), more("stress"), R["stress"]["passes"], R["stress"]),
         row(c("tuned"), more("tuned"), R["tuned"]["passes"], R["tuned"]),
         row(f"{c('tuned_pays')} (risk aversion {pick['gamma']}, {pick['lots']} lot)", day("tuned_pays"), R["tuned_pays"]["passes"], R["tuned_pays"])])
+
+
+def nasdaq(d):
+    return ticks(d, "The same models on Nasdaq, where quotes keep up with the market", "best prices and trades rebuilt from every order on Nasdaq", "the national midpoint")
 
 
 def old(d):
@@ -106,7 +110,7 @@ def crypto(d):
 
 
 def build():
-    out = dict(sections=[f(d) for f, d in ((ticks, got("ticks")), (crypto, got("crypto")), (old, got("old")), (other, got("other"))) if d])
+    out = dict(sections=[f(d) for f, d in ((ticks, got("ticks")), (nasdaq, got("nasdaq")), (crypto, got("crypto")), (old, got("old")), (other, got("other"))) if d])
     for s in out["sections"]:
         for r in s["rows"]:
             r["claim"] = r["claim"][0].upper() + r["claim"][1:]

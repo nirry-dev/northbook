@@ -3,6 +3,7 @@
   python -m northbook.collect.tape                 every collected day, every symbol, into data/tapes
   python -m northbook.collect.tape --symbols SPY   one symbol
   python -m northbook.collect.tape --nasdaq        the days in data/nasdaq, into data/tapes_nasdaq
+  python -m northbook.collect.tape --nyse          the days in data/nyse, into data/tapes_nyse
 
 A tape is "NBT1", the length of a JSON header, the header, then gzip: for each event a varint holding the
 microseconds since the last one and, in its lowest bit, whether it is a trade. Quotes follow with the change in
@@ -93,8 +94,13 @@ if __name__ == "__main__":
     p.add_argument("--symbols", nargs="*")
     p.add_argument("--days", nargs="*")
     p.add_argument("--nasdaq", action="store_true")
+    p.add_argument("--nyse", action="store_true")
     a = p.parse_args()
-    if a.nasdaq:
+    if a.nyse:
+        from . import nyse
+        raw, out, every = nyse.OUT, OUT.with_name("tapes_nyse"), nyse.SYMBOLS
+        more = (raw, out, "A sample day of NYSE's Daily TAQ, for private tests", nyse.LIST.rsplit("/", 1)[0])
+    elif a.nasdaq:
         from . import nasdaq
         raw, out, every = nasdaq.OUT, OUT.with_name("tapes_nasdaq"), nasdaq.SYMBOLS
         more = (raw, out, "A sample day of Nasdaq TotalView-ITCH, for private tests", nasdaq.LIST)

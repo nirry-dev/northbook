@@ -55,7 +55,19 @@ NASDAQ = dict(
         "Nasdaq handles several times IEX's trading and its quote is at the national best price more often, which makes this the fairer test.",
     tests="The measures and pass marks of TICKS, on Nasdaq's quotes and trades, with SPY's slopes fitted on the explored days. The market-maker settings are the ones picked on IEX.",
     decides="The app keeps its option to wait up to a minute only if the saving passes on the held-back days both at Nasdaq's quotes and at national midpoint trades.",
-    added="22 December 2026 at 01:50 New York time, before any of these files was read",
+    added="22 December 2026 at 01:45 New York time, before any of these files was read",
+)
+
+NBBO = dict(
+    days=("20260701", "20260702"),
+    data="The best national prices and every ordinary trade in the US (NYSE's Daily TAQ sample days), 9:30 to 16:00, the same 17 funds and SPY.",
+    why="On Nasdaq's 8 December the forecast explained 5% of the moves of Nasdaq's own quote and nothing between national midpoint trades. One exchange's quote can step away and snap back while "
+        "the national price stands still, and an order routed to the best exchange never earns that. This test is at the prices such an order gets.",
+    tests=("skill", "pays", "timing", "flow_now", "flow_next", "lead"),
+    rule="Measures and pass marks are those of TICKS, with SPY's slopes fitted on Nasdaq's two explored days. Nothing is fitted or looked at on these days before the one scoring run.",
+    left_out="The market maker, which needs the trades of the exchange it quotes on.",
+    decides="The app keeps its option to wait up to a minute only if the saving passes here. This replaces the rule in NASDAQ.",
+    added="22 December 2026 at 01:57 New York time. Of the days in NASDAQ only 8 December had been scored, and of these files only the first lines had been read.",
 )
 
 OLD = dict(
@@ -107,4 +119,4 @@ OTHER = dict(
 
 
 def digest():
-    return hashlib.sha256(json.dumps([EXPLORE, HELD, FUNDS, WARM, TICKS, NASDAQ, OLD, CRYPTO, OTHER], sort_keys=True).encode()).hexdigest()[:12]
+    return hashlib.sha256(json.dumps([EXPLORE, HELD, FUNDS, WARM, TICKS, NASDAQ, NBBO, OLD, CRYPTO, OTHER], sort_keys=True).encode()).hexdigest()[:12]

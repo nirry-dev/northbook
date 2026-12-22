@@ -82,3 +82,19 @@ def test_signal_file():
     w = np.array(list(r5["weights"].values()))
     assert abs(w.sum()) < 1e-4 and abs(np.abs(w).sum() - 1) < 1e-3            # as much sold short as bought
     assert all(i["verdict"].startswith("Failed.") for i in s["ideas"])
+
+
+def test_forward_scores_hold_overnight(tmp_path, monkeypatch):
+    from northbook.real import forward
+    monkeypatch.setattr(forward, "BOOK", tmp_path)
+    monkeypatch.setattr(forward, "IEX", tmp_path)
+    for day, o, c in (("20261222", 100.0, 101.0), ("20261223", 103.0, 104.0), ("20261224", 90.0, 110.0)):
+        pd.DataFrame(dict(symbol=["SPY", "TLT"], open=[o, 50.0], last=[c, 50.0])).to_parquet(tmp_path / f"{day}_all.parquet")
+    for day, w in (("2026-12-22", {"SPY": 1.0}), ("2026-12-23", {"SPY": -0.5, "TLT": 0.5}), ("2026-12-28", {"SPY": 1.0})):
+        (tmp_path / f"{day}.json").write_text(json.dumps(dict(weights={"X": w})))
+    forward.score()
+    t = pd.read_csv(tmp_path / "scores.csv")
+    assert list(t.day) == ["2026-12-22", "2026-12-23"] and list(t.until) == ["2026-12-23", "2026-12-24"]   # the 28th has no prices yet
+    assert t.earned.tolist() == pytest.approx([0.03, -0.5 * (110 / 103 - 1)], abs=1e-5)
+    half = dict(zip(forward.UNIVERSE, forward.HALF))
+    assert t.cost.tolist() == pytest.approx([half["SPY"] + 1e-4, 1.5 * (half["SPY"] + 1e-4) + 0.5 * (half["TLT"] + 1e-4)], abs=1e-5)

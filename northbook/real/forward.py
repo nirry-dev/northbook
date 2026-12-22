@@ -1,11 +1,12 @@
 """Paper test of the daily ideas from now on: write down what each wants before the open, score it later.
 
-  python -m northbook.lab.signal --update           newest prices, after IEX publishes them (about 2:30 New York time)
+  python -m northbook.lab.signal --update           newest prices. IEX publishes a day between about 2:00 and 10:30 the next morning,
+                                                    so on some mornings its prices come too late for the open
   python -m northbook.real.forward                  write runs/forward/<day>.json before that day's open
   python -m northbook.real.forward --score          score every day whose prices have come out
 
-Orders fill at IEX's first trade of the day, which can differ from the official opening price. IEX's prices leave out
-dividends, so a fund that pays one that day looks worse to an owner than it was.
+Orders fill at IEX's first trade of the day, which can differ from the official opening price, and are held until the
+next recorded day's. IEX's prices leave out dividends, so a fund that pays one looks worse to an owner than it was.
 """
 import argparse
 import datetime as dt
@@ -34,31 +35,28 @@ def write():
 
 
 def score():
-    days = sorted(BOOK.glob("20*.json"))
-    first = {}
-    for f in days:
-        a = IEX / f"{f.stem.replace('-', '')}_all.parquet"
-        if a.exists():
-            first[f.stem] = pd.read_parquet(a).set_index("symbol")
-    half = dict(zip(UNIVERSE, HALF))
-    rows, held = [], {}
-    for f in days:
-        d = json.loads(f.read_text())
-        if f.stem not in first:
-            continue
-        p = first[f.stem]
-        for i, w in d["weights"].items():
-            r = sum(v * (p["last"][s] / p["open"][s] - 1) for s, v in w.items() if s in p.index)
-            old = held.get(i, {})
-            cost = sum(abs(w.get(s, 0) - old.get(s, 0)) * (half[s] + 1e-4) for s in {*w, *old})
-            rows.append(dict(day=f.stem, idea=i, open_to_close=r, cost=cost, exposure=sum(w.values())))
-            held[i] = w
-    if not rows:
+    """What each recorded day earned, from its open to the next recorded day's open, or so far for the last one."""
+    got = {dt.datetime.strptime(a.name[:8], "%Y%m%d").strftime("%Y-%m-%d"): a for a in sorted(IEX.glob("20*_all.parquet"))}
+    price = lambda day: pd.read_parquet(got[day]).set_index("symbol")
+    days = [f for f in sorted(BOOK.glob("20*.json")) if f.stem in got]
+    if not days:
         print("No day has prices yet.")
         return
+    half = dict(zip(UNIVERSE, HALF))
+    rows, held = [], {}
+    for n, f in enumerate(days):
+        start = price(f.stem)["open"]
+        until = days[n + 1].stem if n + 1 < len(days) else max(got)
+        end = price(until)["open" if n + 1 < len(days) else "last"]
+        for i, w in json.loads(f.read_text())["weights"].items():
+            old = held.get(i, {})
+            cost = sum(abs(w.get(s, 0) - old.get(s, 0)) * (half[s] + 1e-4) for s in {*w, *old})
+            rows.append(dict(day=f.stem, until=until, idea=i, earned=sum(v * (end[s] / start[s] - 1) for s, v in w.items()), cost=cost, exposure=sum(w.values())))
+            held[i] = w
     t = pd.DataFrame(rows)
     t.to_csv(BOOK / "scores.csv", index=False, float_format="%.6f", lineterminator="\n")
-    print(t.groupby("idea")[["open_to_close", "cost"]].sum().mul(1e4).round(1).to_string())
+    print(f"Hundredths of a percent, {t.day.iloc[0]} to {t.until.iloc[-1]}")
+    print(t.groupby("idea")[["earned", "cost"]].sum().mul(1e4).round(1).to_string())
 
 
 if __name__ == "__main__":

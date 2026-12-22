@@ -21,6 +21,8 @@ data/kraken/
 data/tapes/
 data/tapes_nasdaq/
 data/nasdaq/
+data/tapes_nyse/
+data/nyse/
 data/replay/
 data/raw/
 data/open/

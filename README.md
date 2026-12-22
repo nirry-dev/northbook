@@ -113,11 +113,12 @@ To try the connection without an account, start the stand-in gateway, then the s
 
 ## Real data
 
-Everything above runs on a simulated market or on daily prices. `northbook/real` tests the same claims on real quotes, on prices from 1929 to 2005, on live crypto prices and on data scraped from the web. Each claim, its measure and its pass mark were committed in [plan.py](northbook/real/plan.py) before the test data was opened. **[Results](runs/real/README.md)**
+Everything above runs on a simulated market or on daily prices. `northbook/real` tests the same claims on real quotes from two exchanges, on prices from 1929 to 2005, on live crypto prices and on data scraped from the web. Each claim, its measure and its pass mark were committed in [plan.py](northbook/real/plan.py) before the test data was opened. **[Results](runs/real/README.md)**
 
 ```powershell
 .venv\Scripts\python.exe -m northbook.collect.iex                  # every IEX quote and trade of the last five days, about 10 GB a day to read
 .venv\Scripts\python.exe -m northbook.collect.tape                 # pack them for the desk, which can then replay them
+.venv\Scripts\python.exe -m northbook.collect.nasdaq 20251208      # every order on Nasdaq for a sample day, 5 to 18 GB to read
 .venv\Scripts\python.exe -m northbook.collect.public               # Fed, Bank of Canada, CFTC and Wikipedia
 .venv\Scripts\python.exe -m northbook.collect.kraken --hours 1     # live crypto order books
 .venv\Scripts\python.exe -m northbook.real.ticks --explore         # score the models; northbook/real/ticks.py says how to replay the days first
@@ -129,7 +130,8 @@ Everything above runs on a simulated market or on daily prices. `northbook/real`
 
 | Source | What is free | May it be passed on? |
 |---|---|---|
-| [IEX](https://www.iex.io/legal/hist-data-terms) | Every quote and trade on its own exchange, the next day, for five days | Yes, with its credit line |
+| [IEX](https://www.iex.io/legal/hist-data-terms) | Every quote and trade on its own exchange, the next morning (sometimes after the open), for five days | Yes, with its credit line |
+| [Nasdaq's sample days](https://emi.nasdaq.com/ITCH/Nasdaq%20ITCH/) | Every order on its exchange, for more than twenty days since 2019 | I found no conditions, so I don't |
 | Federal Reserve, CFTC | Treasury yields, exchange rates, futures positions | Yes, public domain |
 | Bank of Canada, Wikipedia page views | Exchange rates, daily readers | Yes, the bank asks for credit |
 | [Ken French](https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/data_library.html) | US market and industry returns since 1926 | No, statistics and charts only |
