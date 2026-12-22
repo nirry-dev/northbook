@@ -44,7 +44,7 @@ pub fn span<'a>(v: impl IntoIterator<Item = &'a f64>, pad: f64) -> (f64, f64) {
 pub fn ticks(a: f64, b: f64, n: usize) -> Vec<f64> {
     let raw = (b - a) / n.max(1) as f64;
     let m = 10f64.powf(raw.log10().floor());
-    let s = [1.0, 2.0, 2.5, 5.0, 10.0].iter().map(|k| k * m).find(|s| *s >= raw * 0.999).unwrap_or(10.0 * m);
+    let s = [1.0, 2.0, 5.0, 10.0].iter().map(|k| k * m).find(|s| *s >= raw * 0.999).unwrap_or(10.0 * m);
     let mut v = (a / s).ceil() * s;
     let mut out = vec![];
     while v <= b + 1e-9 * s && out.len() < 50 {
@@ -52,6 +52,22 @@ pub fn ticks(a: f64, b: f64, n: usize) -> Vec<f64> {
         v += s;
     }
     out
+}
+
+/// Decimals it takes to write steps of this size.
+pub fn places(step: f64) -> usize {
+    (0..6).find(|d| { let v = step * 10f64.powi(*d); v > 0.5 && (v - v.round()).abs() < 1e-6 * v }).unwrap_or(0) as usize
+}
+
+/// The distance between axis values.
+pub fn gap(t: &[f64]) -> f64 {
+    if t.len() > 1 { t[1] - t[0] } else { 1.0 }
+}
+
+/// A range no narrower than `least`, or noise would fill the whole chart.
+pub fn at_least((a, b): (f64, f64), least: f64) -> (f64, f64) {
+    let more = (0.5 * (least - (b - a))).max(0.0);
+    (a - more, b + more)
 }
 
 impl Plot {
@@ -70,11 +86,19 @@ impl Plot {
         self.r.expand(3.0).contains(p).then(|| self.x.0 + ((p.x - self.r.left()) / self.r.width()) as f64 * (self.x.1 - self.x.0))
     }
 
-    pub fn grid_y(&self, n: usize, f: impl Fn(f64) -> String) {
-        for v in ticks(self.y.0, self.y.1, n) {
-            let y = self.sy(v);
+    /// Lines across at round values. `f` writes a value, and gets the step between them to know how finely.
+    pub fn grid_y(&self, n: usize, f: impl Fn(f64, f64) -> String) {
+        let t = ticks(self.y.0, self.y.1, n);
+        let mut last = f32::INFINITY;
+        for v in &t {
+            let y = self.sy(*v);
             self.p.hline(self.r.x_range(), y, Stroke::new(1.0, fade(LINE, 0.75)));
-            self.p.text(pos2(self.r.left() - 8.0, y), Align2::RIGHT_CENTER, f(v), body(13.0), DIM);
+            // In a low chart not every line has room for its value.
+            if last - y < 13.0 {
+                continue;
+            }
+            last = y;
+            self.p.text(pos2(self.r.left() - 8.0, y), Align2::RIGHT_CENTER, f(*v, gap(&t)), body(13.0), DIM);
         }
     }
     pub fn grid_x(&self, at: &[f64], f: impl Fn(f64) -> String) {
@@ -170,6 +194,14 @@ impl Plot {
         self.p.text(self.at(x, y) + off, a, s, body(13.0), c)
     }
 
+    /// The same on a patch of background, for a name that stands where lines pass.
+    pub fn tag(&self, x: f64, y: f64, off: Vec2, a: Align2, s: impl ToString, c: Color32) {
+        let g = self.p.layout_no_wrap(s.to_string(), body(13.0), c);
+        let r = a.anchor_size(self.at(x, y) + off, g.size());
+        self.p.rect_filled(r.expand2(vec2(4.0, 0.0)), 2.0, BG);
+        self.p.galley(r.min, g, c);
+    }
+
     /// Crosshair and readout beside the pointer. The first row is the title.
     pub fn tip(&self, x: f64, rows: &[(String, String, Color32)]) {
         self.vline(x, fade(INK, 0.35));
@@ -182,7 +214,7 @@ impl Plot {
         let w1 = cells.iter().map(|c| c.0.size().x).fold(0.0, f32::max);
         let w2 = cells.iter().map(|c| c.1.size().x).fold(0.0, f32::max);
         let size = vec2(w1 + w2 + 46.0, 18.0 * rows.len() as f32 + 14.0);
-        let y = self.resp.hover_pos().map_or(self.r.top(), |q| q.y - size.y - 14.0).max(p.ctx().content_rect().top() + 4.0);
+        let y = (self.resp.hover_pos().map_or(self.r.top(), |q| q.y) - size.y - 14.0).max(p.ctx().content_rect().top() + 4.0);
         let x = if at + 14.0 + size.x < p.ctx().content_rect().right() - 4.0 { at + 14.0 } else { at - 14.0 - size.x };
         let r = Rect::from_min_size(pos2(x, y), size);
         p.rect(r, 6.0, RAISE, Stroke::new(1.0, EDGE), StrokeKind::Inside);
@@ -198,6 +230,21 @@ impl Plot {
     }
 }
 
+/// Prices in cents along an axis, in dollars.
+pub fn dollars(v: f64, step: f64) -> String {
+    crate::fmt::usd(v / 100.0, places(step / 100.0).max(2))
+}
+
+/// A triangle for a trade of the user's: up for buying, down for selling. `k` is its size, 1 on a chart.
+pub fn mark(p: &Painter, c: Pos2, buy: bool, k: f32) {
+    let s = if buy { -k } else { k };
+    let tri = vec![c + vec2(0.0, 7.0 * s), c + vec2(-6.0 * k, -5.0 * s), c + vec2(6.0 * k, -5.0 * s)];
+    p.add(Shape::convex_polygon(tri, if buy { INDIGO } else { RED }, Stroke::new(2.0 * k, BG)));
+}
+
+/// Starts a name in a legend that belongs to those triangles.
+pub const TRADES: &str = "▲▼ ";
+
 pub fn row(a: &str, b: String, c: Color32) -> (String, String, Color32) {
     (a.into(), b, c)
 }
@@ -210,11 +257,16 @@ pub fn legend(ui: &mut Ui, id: &str, items: &[(&str, Color32)]) -> Vec<bool> {
         ui.spacing_mut().item_spacing.x = 16.0;
         for (i, (name, c)) in items.iter().enumerate() {
             let on = off >> i & 1 == 0;
+            let trades = name.starts_with(TRADES);
+            let name = name.trim_start_matches(TRADES);
             let g = ui.painter().layout_no_wrap(name.to_string(), body(13.0), if on { INK } else { DIM });
             let (r, resp) = ui.allocate_exact_size(vec2(g.size().x + 20.0, 24.0), Sense::click());
-            resp.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, on, *name));
+            resp.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, on, name));
             let y = r.center().y;
-            if on {
+            if on && trades {
+                mark(ui.painter(), pos2(r.left() + 3.0, y), true, 0.7);
+                mark(ui.painter(), pos2(r.left() + 11.5, y), false, 0.7);
+            } else if on {
                 ui.painter().hline(r.left()..=r.left() + 13.0, y, Stroke::new(3.0, *c));
             } else {
                 ui.painter().circle_stroke(pos2(r.left() + 6.5, y), 3.5, Stroke::new(1.5, EDGE));

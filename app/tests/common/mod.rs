@@ -39,7 +39,15 @@ pub fn open_daily(size: [f32; 2], seed: u32) -> Option<(H, Dir)> {
     Some((h, dir))
 }
 
-fn build(size: [f32; 2], seed: u32, dt: f32, path: Option<std::path::PathBuf>) -> H {
+/// An empty folder for one test, gone when it ends.
+pub fn folder(name: &str) -> Dir {
+    let dir = Dir(std::env::temp_dir().join(format!("northbook-{name}-{}", std::process::id())));
+    let _ = std::fs::remove_dir_all(&dir.0);
+    std::fs::create_dir_all(&dir.0).unwrap();
+    dir
+}
+
+pub fn build(size: [f32; 2], seed: u32, dt: f32, path: Option<std::path::PathBuf>) -> H {
     let mut h = Harness::builder().with_size(size).with_step_dt(dt).with_max_steps(60).wgpu().build_eframe(move |c| App::new(&c.egui_ctx, path, seed, false));
     h.state().world.lock().unwrap().warm_up();
     h.run_steps(2);

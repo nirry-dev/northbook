@@ -3,6 +3,7 @@
 use super::plot::*;
 use super::theme::*;
 use crate::fmt::*;
+use crate::orders::Limits;
 use crate::rules::*;
 use eframe::egui::*;
 
@@ -20,7 +21,7 @@ impl Default for Costs {
     fn default() -> Self {
         Costs {
             qty: 100.0, price: 100.0, fees: Fees::TIERED, fx: Fx::Spot, round: true, taker: true,
-            order: Ticket { symbol: "SPY".into(), venue: 2, usd: true, paper: true, profile: 0, sell: false, qty: 10.0, limit: 680.0, held: 0.0 },
+            order: Ticket { symbol: "SPY".into(), venue: 2, usd: true, paper: true, profile: 0, sell: false, qty: 5.0, limit: 715.0, held: 0.0 },
         }
     }
 }
@@ -58,13 +59,13 @@ fn labelled(ui: &mut Ui, name: &str, add: impl FnOnce(&mut Ui) -> Response) {
     });
 }
 
-pub fn show(ui: &mut Ui, s: &mut Costs) {
+pub fn show(ui: &mut Ui, s: &mut Costs, own: &Limits) {
     rail(ui, "costs-rail", |ui| {
         ui.label(head("Your trade", 17.0));
         ui.label(small("A US-listed stock or fund, bought from an IBKR Canada account. All figures in US dollars."));
         ui.add_space(4.0);
         number(ui, "Shares", &mut s.qty, "", 0, 5.0, 1.0..=100_000.0);
-        number(ui, "Price", &mut s.price, "$", 2, 0.5, 0.01..=5000.0);
+        number(ui, "Price", &mut s.price, "$", 2, 0.5, 0.01..=1_000_000.0);
         s.qty = s.qty.round();
         ui.checkbox(&mut s.round, "Include selling it again");
         ui.checkbox(&mut s.taker, "Trades at the market").on_hover_text("Takes a waiting order. On tiered pricing the venue's fee is passed on to you");
@@ -88,8 +89,9 @@ pub fn show(ui: &mut Ui, s: &mut Costs) {
                 ui.add_space(4.0);
                 rule(ui);
                 ui.add_space(4.0);
-                check(ui, &mut s.order);
-            })
+                check(ui, &mut s.order, own);
+            });
+            follow(ui);
         });
     });
 }
@@ -100,7 +102,8 @@ fn bill(ui: &mut Ui, s: &Costs) {
     let sum: f64 = t.iter().sum();
     let what = if s.round { "Buying and selling" } else { "Buying" };
     ui.label(head(format!("{what} {} worth costs {}, or {}.", usd(v, 0), usd(sum, 2), pct(sum / v, 3)), 22.0));
-    ui.label(dim(format!("The price has to move {}¢ a share just to cover it.", num(100.0 * sum / s.qty, 2))));
+    let each = num(100.0 * sum / s.qty, 2);
+    ui.label(dim(if s.round { format!("The price has to move {each}¢ a share, plus the gap between bid and ask, before you gain.") } else { format!("That is {each}¢ a share. The gap between bid and ask comes on top, and so does selling again.") }));
     ui.add_space(8.0);
     let names = ["Commission", "Venue fee", "Regulatory and clearing fees", "Currency conversion"];
     let top = t.iter().copied().fold(0.01, f64::max);
@@ -121,7 +124,7 @@ fn bill(ui: &mut Ui, s: &Costs) {
 
 /// Cost against trade size for both plans, on a log scale.
 fn curve(ui: &mut Ui, s: &mut Costs) {
-    let (lo, hi) = (0.0, 4.0);
+    let (lo, hi) = (0.0, 5.0);
     let f = |x: f64, tiered: bool| {
         let n = 10f64.powf(x);
         1e4 * s.parts(n, Fees { tiered, ..s.fees }).iter().sum::<f64>() / (n * s.price)
@@ -130,19 +133,24 @@ fn curve(ui: &mut Ui, s: &mut Costs) {
     let xs = |i: usize| lo + (hi - lo) * i as f64 / k as f64;
     let c: [Vec<f64>; 2] = [true, false].map(|t| (0..=k).map(|i| f(xs(i), t)).collect());
     let top = quantile95(&c).max(1.0) * 1.1;
-    let g = plot(ui, vec2(ui.available_width(), 230.0), [58.0, 74.0, 28.0, 26.0], (lo, hi), (0.0, top), "Cost by number of shares for tiered and fixed pricing");
+    let g = plot(ui, vec2(ui.available_width(), 230.0), [58.0, 88.0, 28.0, 26.0], (lo, hi), (0.0, top), "Cost by number of shares for tiered and fixed pricing");
     g.p.text(g.resp.rect.left_top(), Align2::LEFT_TOP, "Cost as a share of the trade, by size. Click to set the number of shares", strong(13.5), INK);
-    g.grid_y(4, |v| pct(v / 1e4, 2));
-    g.grid_x(&[0.0, 1.0, 2.0, 3.0, 4.0], |v| if v == 0.0 { "1 share".into() } else { num(10f64.powf(v), 0) });
+    g.grid_y(4, |v, s| pct(v / 1e4, places(s / 100.0)));
+    g.grid_x(&[0.0, 1.0, 2.0, 3.0, 4.0, 5.0], |v| if v == 0.0 { "1 share".into() } else { num(10f64.powf(v), 0) });
     for (t, name, col) in [(1, "Fixed", INDIGO), (0, "Tiered", TEAL)] {
         g.line((0..=k).map(|i| (xs(i), c[t][i])), col, 2.0);
         let (y, z) = (g.sy(c[t][k]), g.sy(c[1 - t][k]));
         let y = if (y - z).abs() < 16.0 { y + if y > z || (y == z && t == 0) { 8.0 } else { -8.0 } } else { y };
-        g.p.text(pos2(g.r.right() + 8.0, y), Align2::LEFT_CENTER, name, body(13.0), INK);
+        g.p.hline(g.r.right() + 8.0..=g.r.right() + 20.0, y, Stroke::new(3.0, col));
+        g.p.text(pos2(g.r.right() + 26.0, y), Align2::LEFT_CENTER, name, body(13.0), INK);
     }
     let x = s.qty.log10().clamp(lo, hi);
     let y = f(x, s.fees.tiered);
     g.vline(x, fade(INK, 0.4));
+    // Small trades run off the top. Say where, and how high.
+    if let Some(k) = c.iter().filter_map(|c| c.iter().position(|v| *v <= top)).max().filter(|k| *k > 0) {
+        g.tag(xs(k), top, vec2(14.0, 2.0), Align2::LEFT_TOP, format!("Under about {} shares it costs over {}", num(10f64.powf(xs(k)).ceil(), 0), pct(top / 1e4, 1)), DIM);
+    }
     g.dot(x, y.min(top), 5.0, INK);
     let r = g.resp.interact(Sense::click_and_drag());
     if let Some(q) = g.hover() {
@@ -159,11 +167,18 @@ fn quantile95(c: &[Vec<f64>; 2]) -> f64 {
     crate::math::quantile(&crate::math::sorted(&c.concat()), 0.72)
 }
 
-fn check(ui: &mut Ui, o: &mut Ticket) {
-    let list = o.checks();
+fn check(ui: &mut Ui, o: &mut Ticket, own: &Limits) {
+    let mut list = o.checks();
+    let v = o.qty * o.limit;
+    let leaving = o.sell && o.held >= o.qty;
+    list.push(Check {
+        ok: leaving || v <= own.order,
+        what: "Your limit for one order",
+        why: if leaving { "Getting out of a position has none".into() } else { format!("{} {} your {} from the Orders page", usd(v, 0), if v <= own.order { "of" } else { "is over" }, usd(own.order, 0)) },
+    });
     let bad = list.iter().filter(|c| !c.ok).count();
     ui.label(head(if bad == 0 { "This order would pass every check." } else if bad == 1 { "One check would stop this order." } else { "Several checks would stop this order." }, 20.0));
-    ui.label(dim("The lab's order guard, tried on an order you describe. Nothing is sent."));
+    ui.label(dim("The app's own guard and your limit for one order, tried on an order you describe. Nothing is sent."));
     ui.add_space(6.0);
     ui.horizontal_top(|ui| {
         ui.vertical(|ui| {
@@ -172,13 +187,14 @@ fn check(ui: &mut Ui, o: &mut Ticket) {
                 let l = ui.label("Symbol");
                 ui.add(TextEdit::singleline(&mut o.symbol).desired_width(80.0).char_limit(8)).labelled_by(l.id);
                 o.symbol = o.symbol.to_uppercase();
-                ComboBox::from_id_salt("venue").width(140.0).selected_text(VENUES[o.venue].0).show_ui(ui, |ui| {
+                let c = ComboBox::from_id_salt("venue").width(140.0).selected_text(VENUES[o.venue].0).show_ui(ui, |ui| {
                     for (i, v) in VENUES.iter().enumerate() {
                         if ui.selectable_value(&mut o.venue, i, v.0).clicked() {
                             o.usd = !v.2;
                         }
                     }
                 });
+                named(&c.response, "Exchange".into(), VENUES[o.venue].0);
             });
             choose(ui, &mut o.sell, &[(false, "Buy"), (true, "Sell")]);
             number(ui, "Shares", &mut o.qty, "", 0, 1.0, 0.0..=100_000.0);
@@ -190,11 +206,12 @@ fn check(ui: &mut Ui, o: &mut Ticket) {
             }
             ui.horizontal(|ui| {
                 ui.label("Account");
-                ComboBox::from_id_salt("profile").width(90.0).selected_text(PROFILES[o.profile]).show_ui(ui, |ui| {
+                let c = ComboBox::from_id_salt("profile").width(90.0).selected_text(PROFILES[o.profile]).show_ui(ui, |ui| {
                     for (i, v) in PROFILES.iter().enumerate() {
                         ui.selectable_value(&mut o.profile, i, *v);
                     }
                 });
+                named(&c.response, "Kind of account".into(), PROFILES[o.profile]);
                 choose(ui, &mut o.paper, &[(true, "Paper"), (false, "Live")]);
             });
         });

@@ -1,46 +1,48 @@
 //! Rules that watch the market for you, and a record of what happened.
 
-use super::theme::*;
 use super::orders::amount;
-use crate::engine::{Act, MODELS, Metric, Rule};
-use crate::feed::{Link, World};
+use super::theme::*;
+use crate::engine::{Act, ELSEWHERE, MODELS, Metric, Rule, Ticker};
+use crate::feed::{Link, SILENT, World};
 use crate::fmt::*;
 use eframe::egui::*;
 
+/// How many alerts there can be.
+pub const MOST: usize = 8;
+
 pub fn defaults() -> Vec<Rule> {
-    vec![
-        Rule { on: true, metric: Metric::Stress, above: true, level: 60.0, act: Act::Tell, lots: 1.0 },
-        Rule { on: true, metric: Metric::MakerPnl, above: false, level: -1000.0, act: Act::StopQuoting, lots: 1.0 },
-        Rule { on: false, metric: Metric::Shortfall, above: true, level: 120.0, act: Act::Pause, lots: 1.0 },
-    ]
+    let r = |on, metric, above, level, act| Rule { on, metric, above, level, act, lots: 1.0, home: Ticker::ANY };
+    vec![r(true, Metric::Stress, true, 60.0, Act::Tell), r(true, Metric::MakerPnl, false, -1000.0, Act::StopQuoting), r(false, Metric::Shortfall, true, 120.0, Act::Pause)]
 }
 
 pub struct Alerts {
     pub only: bool,
 }
 
-pub fn value(m: Metric, v: f64) -> String {
-    let (a, b, step) = m.unit();
-    let dp = if step >= 1.0 { 0 } else if step >= 0.1 { 1 } else { 2 };
-    format!("{}{a}{}{b}", if v < 0.0 { "−" } else { "" }, num(v.abs(), dp))
+/// How many of the alerts that are on see the market now, and why the others don't.
+fn watching(w: &World) -> String {
+    let on = w.eng.rules.iter().filter(|r| r.on).count();
+    // The simulator and recorded days race through the half hour that the models need. Live prices can't.
+    let wait = w.eng.rules.iter().filter(|r| r.on && w.eng.waits(r).is_some_and(|x| w.src.live() || x == ELSEWHERE)).count();
+    let dead = w.src.live() && w.link != Link::Live;
+    match on - wait {
+        _ if on == 0 => "No alerts are on.".into(),
+        // After a lost connection the last prices stay on the screen.
+        _ if dead || w.src.live() && w.orders.cut => "No alert is watching the market. Its prices have stopped.".into(),
+        _ if w.src.live() && w.shut => "The market is closed. Your alerts watch again when it opens.".into(),
+        _ if w.silence().is_some_and(|s| s >= SILENT) => format!("No alert is watching the market. No price has come for {} minutes.", w.silence().unwrap_or(0) / 60),
+        0 => "No alert is watching the market yet.".into(),
+        1 => "One alert is watching the market.".into(),
+        n => format!("{n} alerts are watching the market."),
+    }
 }
 
 pub fn show(ui: &mut Ui, w: &mut World, s: &mut Alerts) {
     CentralPanel::no_frame().show(ui, |ui| {
         wide(ui, |ui| {
-            let on = w.eng.rules.iter().filter(|r| r.on).count();
-            // The simulator and recorded days race through the half hour that the models need. Live prices can't.
-            let waits: Vec<_> = w.eng.rules.iter().filter(|r| r.on && w.src.live()).filter_map(|r| w.eng.waits(r)).collect();
-            let late = waits.iter().filter(|x| **x == MODELS).count();
-            ui.label(head(match on - waits.len() {
-                // After a lost connection the last prices stay on the screen.
-                _ if on > 0 && w.src.live() && w.link != Link::Live => "No alert is watching the market. Its prices have stopped.".to_string(),
-                0 if !waits.is_empty() => "No alert is watching the market yet.".into(),
-                0 => "No alerts are on.".into(),
-                1 => "One alert is watching the market.".into(),
-                n => format!("{n} alerts are watching the market."),
-            }, 22.0));
-            ui.label(dim("Each one fires once when its limit is crossed. It can fire again after the value has been back inside for a minute."));
+            ui.label(head(watching(w), 22.0));
+            ui.label(dim("Each one fires once when its limit is crossed. It can fire again after the value has been back inside for a minute. Alerts only work while Northbook is open."));
+            let late = w.eng.rules.iter().filter(|r| r.on && w.src.live() && w.eng.waits(r) == Some(MODELS)).count();
             if late > 0 {
                 ui.label(format!("{} until the models have seen half an hour of prices, {} from now.", if late == 1 { "One alert waits".into() } else { format!("{late} alerts wait") }, match w.minutes() { 1 => "a minute".into(), n => format!("about {n} minutes") }));
             }
@@ -53,89 +55,149 @@ pub fn show(ui: &mut Ui, w: &mut World, s: &mut Alerts) {
                 }, out.name().to_lowercase())));
             }
             ui.add_space(8.0);
-            rules(ui, w);
-            ui.add_space(6.0);
+            // The journal always keeps some room.
+            ScrollArea::vertical().id_salt("rules").max_height((ui.available_height() - 210.0).max(80.0)).show(ui, |ui| rules(ui, w));
+            ui.add_space(2.0);
+            if ui.add_enabled(w.eng.rules.len() < MOST, Button::new("Add an alert")).on_disabled_hover_text(format!("There can be {MOST} alerts")).clicked() {
+                let p = w.eng.metric(Metric::Price);
+                let level = if p.is_finite() { (101.0 * p).round() / 100.0 } else { 100.0 };
+                w.eng.add_rule(Rule { on: true, level, ..Rule::default() });
+            }
+            ui.add_space(4.0);
             rule(ui);
             journal(ui, w, s);
         })
     });
 }
 
+/// How many hundred shares fit in one order, 100 shares at the most.
+fn fits(price: f64, limit: f64) -> f64 {
+    if price > 0.0 { ((limit / price).floor() / 100.0).clamp(0.01, 1.0) } else { 1.0 }
+}
+
+/// How one alert stands, and whether that needs attention.
+fn stands(w: &World, i: usize, r: &Rule) -> (String, bool) {
+    let e = &w.eng;
+    if e.elsewhere(r) {
+        return (format!("Waits for {} prices", r.home.name()), false);
+    }
+    let mut say = vec![];
+    let waits = e.waits(r).filter(|_| r.on && w.src.live());
+    let known = e.known(r);
+    let hit = known && r.on && if r.above { e.metric(r.metric) > r.level } else { e.metric(r.metric) < r.level };
+    if known {
+        let whose = if r.metric == Metric::YourPnl && e.account.is_some() { " in the paper account" } else { "" };
+        let way = match e.quotes.alpha { a if r.metric != Metric::Forecast || a == 0.0 => "", a if a > 0.0 => " up", _ => " down" };
+        say.push(format!("Now {}{way}{whose}{}", r.metric.text(e.metric(r.metric), 0), if hit { ", past the limit" } else { "" }));
+        if hit && r.act.trades() && e.spent(i) {
+            say.push("It waits for the next time".into());
+        }
+    }
+    if let Some(x) = waits {
+        say.push(format!("{} {x}", if known { "It waits for" } else { "Waits for" }));
+    }
+    if r.act == Act::Pause && w.src.live() {
+        say.push("A live market can't be paused, so this only tells you".into());
+    }
+    if r.act == Act::Follow && known && r.metric != Metric::Forecast {
+        say.push(match e.quotes.alpha { 0.0 => "There is no forecast now".into(), a => format!("The forecast is {}¢ {}", num(a.abs(), 2), if a > 0.0 { "up" } else { "down" }) });
+    }
+    let (worth, most) = (r.lots * e.mid(), w.orders.limits.order);
+    let mut wrong = false;
+    if r.act.trades() && r.act != Act::Close && !w.orders.with.options && worth.is_finite() {
+        wrong = worth > most;
+        say.push(if wrong { format!("About {}, over your {} limit for one order, so it would be refused", usd(worth, 0), usd(most, 0)) } else { format!("About {}", usd(worth, 0)) });
+    }
+    if r.act.trades() && !r.on {
+        say.push("Off until you tick it".into());
+    }
+    (say.join(". "), hit || wrong)
+}
+
 fn rules(ui: &mut Ui, w: &mut World) {
-    let (mut change, mut drop) = (None, None);
+    let (mut change, mut drop, mut adopt) = (None, None, None);
+    let (live, options) = (w.src.live(), w.orders.with.options);
+    let many = w.eng.rules.len();
     for (i, was) in w.eng.rules.clone().into_iter().enumerate() {
         let r = &mut was.clone();
+        let name = format!("Alert {} of {many}", i + 1);
         ui.push_id(i, |ui| {
-            let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::hover());
+            let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 66.0), Sense::hover());
+            let (text, loud) = stands(w, i, &was);
+            resp.widget_info(|| WidgetInfo::labeled(Role::Group, true, format!("{name}. {text}")));
             ui.painter().rect_filled(row, 6.0, PANEL);
-            let (now, known) = (w.eng.metric(r.metric), w.eng.known(&was));
-            ui.scope_builder(UiBuilder::new().max_rect(row.shrink2(vec2(14.0, 5.0))).layout(Layout::left_to_right(Align::Center)), |ui| {
+            let area = row.shrink2(vec2(14.0, 5.0));
+            let (top, low) = area.split_top_bottom_at_y(area.top() + 32.0);
+            ui.scope_builder(UiBuilder::new().max_rect(top).layout(Layout::left_to_right(Align::Center)), |ui| {
                 ui.checkbox(&mut r.on, "When").on_hover_text("Turn this alert on or off");
                 let old = r.metric;
-                ComboBox::from_id_salt("metric").width(200.0).selected_text(r.metric.name()).show_ui(ui, |ui| {
+                let c = ComboBox::from_id_salt("metric").width(196.0).selected_text(r.metric.name()).truncate().show_ui(ui, |ui| {
                     for m in Metric::ALL {
                         ui.selectable_value(&mut r.metric, m, m.name());
                     }
                 });
+                named(&c.response, format!("{name}, what it watches"), r.metric.name());
                 if r.metric != old {
-                    r.level = if w.eng.known(r) { (w.eng.metric(r.metric) / r.metric.unit().2).round() * r.metric.unit().2 } else { 0.0 };
+                    let v = if w.eng.known(r) { w.eng.metric(r.metric) } else { 0.0 };
+                    let step = r.metric.unit().2;
+                    // The price starts 1% away, or the alert would fire at once.
+                    r.level = (v * if r.metric == Metric::Price { if r.above { 1.01 } else { 0.99 } } else { 1.0 } / step).round() * step;
                 }
                 choose(ui, &mut r.above, &[(true, "goes above"), (false, "falls below")]);
                 let m = r.metric;
-                draft(ui, vec2(96.0, 30.0), "level", &mut r.level, |v| DragValue::new(v).speed(m.unit().2).custom_formatter(move |v, _| value(m, v)).custom_parser(|s| {
+                draft(ui, vec2(100.0, 30.0), "level", &mut r.level, |v| DragValue::new(v).range(-1e9..=1e9).speed(m.unit().2).custom_formatter(move |v, _| m.text(v, 0)).custom_parser(|s| {
                     s.replace([',', '$', ' ', '%', '¢'], "").replace("shares", "").replace('−', "-").parse().ok()
                 }))
-                .on_hover_text("Drag, or click to type");
+                .on_hover_text("Its limit. Drag, or click to type");
                 ui.label(dim("then"));
-                ComboBox::from_id_salt("act").width(160.0).height(260.0).selected_text(r.act.name()).show_ui(ui, |ui| {
-                    for a in Act::ALL {
+                let was_act = r.act;
+                let c = ComboBox::from_id_salt("act").width(150.0).height(260.0).selected_text(r.act.name()).show_ui(ui, |ui| {
+                    // Nobody can pause the real market.
+                    for a in Act::ALL.into_iter().filter(|a| !live || *a != Act::Pause || was_act == Act::Pause) {
                         ui.selectable_value(&mut r.act, a, a.name());
                     }
                 });
+                named(&c.response, format!("{name}, what it does"), r.act.name());
+                if r.act.trades() && !was_act.trades() {
+                    r.lots = fits(w.eng.mid() / 100.0, w.orders.limits.order);
+                }
                 if r.act.trades() && r.act != Act::Close {
-                    let (a, options) = (r.act, w.orders.with.options);
-                    draft(ui, vec2(96.0, 30.0), "lots", &mut r.lots, |v| DragValue::new(v).speed(0.05).range(1.0..=100.0).custom_formatter(move |v, _| amount(a, options, v.round())).custom_parser(move |s| {
+                    let a = r.act;
+                    let (least, by) = if options { (1.0, 0.05) } else { (0.01, 0.01) };
+                    draft(ui, vec2(100.0, 30.0), "lots", &mut r.lots, |v| DragValue::new(v).speed(by).range(least..=100.0).clamp_existing_to_range(false).custom_formatter(move |v, _| amount(a, options, v)).custom_parser(move |s| {
                         let n: f64 = s.chars().filter(|c| c.is_ascii_digit() || *c == '.').collect::<String>().parse().ok()?;
-                        Some((if options { n } else { n / 100.0 }).round().max(1.0))
+                        Some(if options { n.round() } else { n.round() / 100.0 }.max(least))
                     }))
                     .on_hover_text("Drag, or click to type. The Orders page decides where it goes");
-                    r.lots = r.lots.round();
+                    r.lots = (100.0 * r.lots).round() / 100.0;
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui.button("Remove").clicked() {
                         drop = Some(i);
                     }
-                    let waits = w.eng.waits(&was).filter(|_| was.on && w.src.live()).map(|x| format!("Waits for {x}"));
-                    if known {
-                        let hit = r.on && if r.above { now > r.level } else { now < r.level };
-                        let whose = if r.metric == Metric::YourPnl && w.eng.account.is_some() { " in the paper account" } else { "" };
-                        let more = match (&waits, hit, r.act.trades()) {
-                            (_, true, true) if w.eng.spent(i) => ", past the limit. It waits for the next time".into(),
-                            (Some(x), _, _) => format!("{}. {x}", if hit { ", past the limit" } else { "" }),
-                            (_, true, _) => ", past the limit".into(),
-                            (_, false, true) if !r.on => ". Off until you tick it".into(),
-                            _ => String::new(),
-                        };
-                        ui.add(Label::new(RichText::new(format!("Now {}{whose}{more}", value(r.metric, now))).color(if hit { INK } else { DIM })).truncate());
-                    } else if let Some(x) = waits {
-                        ui.add(Label::new(dim(x)).truncate());
-                    }
                 });
+            });
+            ui.scope_builder(UiBuilder::new().max_rect(low).layout(Layout::left_to_right(Align::Center)), |ui| {
+                ui.add_space(26.0);
+                if w.eng.elsewhere(&was) && ui.add(slight("Use it here")).on_hover_text("Watch the prices that are on now instead").clicked() {
+                    adopt = Some(i);
+                }
+                ui.add(Label::new(small(&text).color(if loud { INK } else { DIM })).truncate());
             });
         });
         if *r != was {
             change = Some((i, *r));
         }
     }
+    follow(ui);
     if let Some((i, r)) = change {
         w.eng.change_rule(i, r);
     }
+    if let Some(i) = adopt {
+        w.eng.adopt(i);
+    }
     if let Some(i) = drop {
         w.eng.remove_rule(i);
-    }
-    ui.add_space(2.0);
-    if ui.add_enabled(w.eng.rules.len() < 8, Button::new("Add an alert")).clicked() {
-        w.eng.add_rule(Rule { on: true, metric: Metric::Position, above: true, level: 600.0, act: Act::Tell, lots: 1.0 });
     }
 }
 
@@ -144,20 +206,26 @@ fn journal(ui: &mut Ui, w: &World, s: &mut Alerts) {
         ui.label(head("What happened", 17.0));
         ui.add_space(8.0);
         choose(ui, &mut s.only, &[(false, "Everything"), (true, "Alerts only")]);
+        if !w.src.live() {
+            ui.add_space(8.0);
+            ui.label(small("In the time of the market's day, not of your clock."));
+        }
     });
     ui.add_space(2.0);
     let rows: Vec<_> = w.eng.log.iter().rev().filter(|n| !s.only || n.alert.is_some()).collect();
     if rows.is_empty() {
-        ui.label(dim(if s.only { "No alert has fired yet." } else { "Nothing yet. Trades you make, regime changes and alerts appear here." }));
+        ui.label(dim(if s.only { "No alert has fired yet." } else { "Nothing yet. Trades you make, changes in the market and alerts appear here." }));
     }
     ScrollArea::vertical().id_salt("log").auto_shrink([false; 2]).show_rows(ui, 24.0, rows.len(), |ui, range| {
+        paged(ui);
         ui.spacing_mut().item_spacing.y = 0.0;
         for n in &rows[range] {
             let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
-            resp.widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("{} {}: {}", clock(w.clock0 + n.t), n.who, n.text)));
+            let when = clock(w.clock0 + n.t);
+            resp.widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("{when} {}: {}", n.who, n.text)));
             let p = ui.painter();
             let y = r.center().y;
-            p.text(pos2(r.left(), y), Align2::LEFT_CENTER, clock(w.clock0 + n.t), body(14.0), DIM);
+            p.text(pos2(r.left(), y), Align2::LEFT_CENTER, when, body(14.0), DIM);
             p.text(pos2(r.left() + 80.0, y), Align2::LEFT_CENTER, n.who, strong(14.0), if n.alert.is_some() { RED } else { INK });
             p.text(pos2(r.left() + 150.0, y), Align2::LEFT_CENTER, &n.text, body(14.0), INK);
         }

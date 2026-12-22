@@ -44,6 +44,13 @@ RULES = ("Returns are net of IBKR Canada costs, over cash, after removing market
          "(best research Sharpe), which is shown as a control and cannot be accepted from it.")
 
 
+def plain(s):
+    """A claim, or the name of a family or a model, in everyday words. The registered text stays as it is."""
+    for a, b in (("over 1 days", "over 1 day"), ("garch", "GARCH"), ("P(stress) passes", "the chance of stress passes"), ("HMM", "Hidden Markov"), ("OFI / Kyle", "Kyle"), ("Regime gate", "Market state")):
+        s = s.replace(a, b)
+    return s
+
+
 def document():
     return dict(daily=[dict(id=a, family=b, claim=c, model=d, params=p) for a, b, c, d, p in DAILY],
                 gates=GATES, amendments=AMENDMENTS, research_end=RESEARCH_END, rules=RULES)

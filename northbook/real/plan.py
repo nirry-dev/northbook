@@ -156,5 +156,106 @@ OTHER = dict(
 )
 
 
+# ---- The second plan, 22 December 2026, 09:47 New York time ---------------------------------------------------------
+# Written after all results above were known and before anything below was measured.
+
+STRICT = dict(
+    why="The first plan passed a claim when luck had less than one chance in twenty of producing it. Over 56 claims that alone passes two or three. Some passes also said less than they seemed to: "
+        "a market maker that always loses does better with any rule that makes it trade less.",
+    range="The mean, plus and minus t standard errors over half-hour blocks that all funds share. t leaves one chance in a thousand on each side, with one degree of freedom less than there are blocks. "
+          "Over about 70 claims, luck would pass one about one time in 14.",
+    recordings=dict(iex=HELD, nasdaq=NASDAQ["held"], national=NBBO["days"], fresh=("20191230", "20200130")),
+    fresh="The two latest single days on Nasdaq's server from before the week in NASDAQ, chosen by that rule. Neither file had been opened when this was written.",
+    verdicts=dict(
+        holds="The whole range is on the claimed side in every recording",
+        false="The whole range is on the other side in every recording",
+        open="Everything else: luck could explain it, or it held in one place and not in another"),
+    near="A claim that a number is right holds when the whole range lies within the limits given for it, and is false when the whole range lies outside them",
+    seen="The IEX, Nasdaq and national days had been used once for the claims of the first plan, and the national days twice. The app leaves out trades reported far from the market because of what "
+         "happened on the national days, so they can't confirm its forecast. The claims in DESK had not been measured on any of these days",
+    engine="The app's own models, the same version for all recordings",
+)
+
+DESK = dict(
+    why="The desk shows ten models. Only the forecast, order flow and the market maker had been tested on real prices",
+    explored="The explored days of IEX and Nasdaq, used to write and check the code",
+    above=dict(
+        garch=dict(claim="The volatility model beats the plain average of the last half hour", measure="Mean of ln(h) + r²/h over 30-second moves r, h at least 0.01 square cents: the average's less the model's"),
+        stress=dict(claim="Prices move more after a stress alarm than at other times",
+                    measure="Squared one-second moves over the next five minutes, as a multiple of the fund-day's average, after minutes with a chance of stress above 60% less the same after the other minutes"),
+        stress_simple=dict(claim="Stress alarms pick rougher times than simply looking at the last minute",
+                           measure="The same after an alarm, less the same after as many minutes of that fund-day picked for the largest squared moves in the minute before"),
+        bursts=dict(claim="The trade-burst model knows how busy the next second will be better than the average of the last five minutes",
+                    measure="Poisson log score of the number of buy and sell orders in the next second, per order"),
+        fair=dict(claim="The fair-value filter is closer to the mid price than the last trade is", measure="Mean squared distance to the mid, of the last trade less of the filter, over the last trade's"),
+        impact=dict(claim="The price-impact slope of the past hour says how far the next orders move the price", measure="R-squared of that slope times net buying in ten seconds against the move in the same ten seconds"),
+        fusion=dict(claim="The four signals together forecast better than the best one alone",
+                    measure="R-squared of the forecast less that of the same fit with one signal, the one that did best on the explored days"),
+        flow=dict(claim="Order flow explains more than half of the move in the same ten seconds", measure="R-squared with the slope measured over the hour before, less 0.5"),
+        timing_sham=dict(claim="Waiting for the forecast saves more than waiting for a forecast from another time of day",
+                         measure="The saving of TICKS less the mean saving with the day's forecasts moved round by 30 to 270 minutes, in nine steps of 30"),
+        timing_simple=dict(claim="Waiting for the forecast saves more than waiting for the book to lean",
+                           measure="The saving of TICKS less that of sending once the share of the best quotes that is against the order passes a limit, the limit that did best on the explored days"),
+        pause_sham=dict(claim="The stress rule helps the market maker more than the same pauses at other times",
+                        measure="Its net result a fund-day with the rule, less the mean with the pauses moved round the day in five equal steps"),
+    ),
+    near=dict(
+        worst=dict(claim="A half hour loses more than the worst-case line about 2.5% of the time", within=(0.0125, 0.05), measure="Share of minutes after which 100 shares, bought at the mid and held for half an hour, lost more than the model's 2.5% line"),
+        band=dict(claim="About 95% of 30-second moves stay inside the volatility band", within=(0.93, 0.97), measure="Share of 30-second moves within two of the model's standard deviations"),
+        fair_range=dict(claim="The fair value's 95% range holds the mid price about 95% of the time", within=(0.90, 0.99), measure="Share of seconds with the mid inside the range"),
+        belief=dict(claim="The range for the maker's edge holds what its later fills earn", within=(0.85, 1.0),
+                    measure="Share of fund-days on which the average of the fills after 12:45, ten seconds later and before fees, is inside the 95% range given at 12:45, widened for the number of later fills"),
+        sale=dict(claim="About 95% of sales cost within two of the plan's margins of what it expects", within=(0.90, 0.99), measure="Share of the desk's rolling 20-minute sales of recorded days"),
+    ),
+    also="The claims of TICKS again, by the strict rule",
+    app="Each model's page says what became of its claim. A model whose claim is false says so there",
+)
+
+CRYPTO_AGAIN = dict(
+    data="The pairs, forecasts, slopes and paper trades of CRYPTO, live again from about 10 am New York time on 22 December 2026, while US markets are open",
+    why="One night is one kind of market. What held then has to hold at another hour",
+    until="Six hours, or the end of that day's other work if it comes first. Nothing of it is looked at before",
+    tests="Those of CRYPTO, by the strict rule, both recordings",
+)
+
+OLD_AGAIN = dict(
+    tests="The claims of OLD that passed, by the strict rule: 1929 to 2005 is one recording and the first study's own result since 2009 the other",
+    costs="Also measured, as numbers and not as tests: the cost of trading at which each passing idea earns nothing, and its Sharpe ratio in each of the three eras",
+)
+
+OPTIONS_AGAIN = dict(
+    tests="The costs of OPTIONS again on 3 January 2024, SPY in the ORATS sample, with the app's present spreads, which come from 5 February 2024. SPY's spreads of that day had been compared with the national ones before",
+    dearer="For all twelve choices on both days, one contract at a time, and as a number for ten contracts",
+)
+
+# ---- An addition, 22 December 2026, 10:05, after the explored days and before any recording of STRICT was scored ----
+
+FORECAST = dict(
+    why="On the explored days the forecast from four signals explained less than one of its signals alone, the balance of the book: 1.8% against 3.2% on IEX and 5.6% against 6.2% on Nasdaq. "
+        "The other three added more noise than they told. In the app's simulated market they help",
+    change="The app now fits both, with the largest 1% of moves cut to the size of the next largest, and uses whichever forecast has been closer so far in the session. "
+           "This was chosen on the explored days and on simulated markets, where it explains 3.2%, 6.1% and 6.7%",
+    tested="The claims of DESK and TICKS are tested on the changed app, except the one about fusion, which is about the old fit. The recorded signals let it be repeated exactly",
+    better=dict(claim="The changed forecast beats the one before it", measure="Its R-squared less that of the old fit"),
+    chosen=dict(best="f3", limit=0.7),
+    flow_next="Measured like flow, with the slope of the next ten seconds' moves over the hour before. It holds when the whole range is below 0.02",
+)
+
+# ---- A note, 22 December 2026, 11:25, after the recordings of STRICT were scored ----
+
+CORRECTED = dict(
+    why="A review of the app's code found three mistakes after the first scoring. They were put right and every recording was replayed and scored again by the same rules",
+    models="The trade-burst model was told that its first orders came from an earlier time than they did, once more than 5,000 were kept. The market maker guessed how fast fills thin out from fewer than ten "
+           "moves of half a cent; it now uses the default in that case",
+    sale="The cost that a sale was expected to have left out half the spread and the fees, which its real cost includes",
+    changed="No verdict. The share of sales within two margins went from 92 to 97% to 95 to 98%. No other mean moved by more than a hundredth of its range",
+)
+
+
 def digest():
+    """Of the first plan, as stored with its results."""
     return hashlib.sha256(json.dumps([EXPLORE, HELD, FUNDS, WARM, TICKS, NASDAQ, NBBO, OLD, OPTIONS, STOCK_OPTIONS, CRYPTO, OTHER], sort_keys=True).encode()).hexdigest()[:12]
+
+
+def digest2():
+    return hashlib.sha256(json.dumps([STRICT, DESK, CRYPTO_AGAIN, OLD_AGAIN, OPTIONS_AGAIN, FORECAST], sort_keys=True).encode()).hexdigest()[:12]

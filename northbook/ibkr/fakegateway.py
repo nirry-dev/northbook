@@ -91,7 +91,8 @@ class FakeGateway:
         # How it is being difficult, and orders it has not acknowledged: see steer()
         self.mute, self.early, self.others, self.queue, self.kept, self.broken = set(), False, {}, [], [], False
         self.deaf = self.block = self.silent = self.frozen = False
-        self.late = self.cut = self.shy = self.slow = self.snap = self.refuse = 0
+        self.late = self.cut = self.shy = self.slow = self.snap = self.refuse = self.ahead = 0
+        self.money = "CAD"                               # the account's own currency
         self.blind = {}                                  # until when a client's own open orders are missing from its list
 
     async def __aenter__(self):
@@ -178,6 +179,13 @@ class FakeGateway:
             self._profit(w)
         elif mid == 93:
             self.pnl.pop(w, None)
+        elif mid == 49:
+            self._send(w, 49, "CurrentTime", currentTime=int(time.time()) + self.ahead)
+        elif mid == 62:
+            q = read("AccountSummaryRequest")
+            for who, money in [(self.account, self.money), *((a, "USD") for a in sorted({a for a, _ in self.others}))]:
+                self._send(w, 63, "AccountSummary", reqId=q.reqId, account=who, tag="NetLiquidation", value="1000000.00", currency=money)
+            self._send(w, 64, "AccountSummaryEnd", reqId=q.reqId)
         elif mid in (5, 16):
             for r in reversed(list(self.book.values())):
                 if r.state in (*WORKING, "PendingSubmit") and (mid == 16 or r.client == self.clients[w]) and now >= self.blind.get(w, 0):
@@ -348,6 +356,8 @@ class FakeGateway:
         slow MS                               say nothing about a new order for this long
         snap MS                               end a snapshot this long after it was asked for
         refuse N                              turn down the next N requests for prices, as if they came too early
+        ahead SECONDS                         have a clock that is this far ahead of the computer's
+        money CURRENCY                        keep the account in this currency
         deaf|block|silent|frozen on|off       ignore cancels, keep lists for later, acknowledge no order, send no quotes
         outage on|off|lost                    lose the connection to IBKR: say so, and the first three of those at once. Lost: it
                                               is back, and serves no prices that were asked for before
@@ -363,8 +373,10 @@ class FakeGateway:
         if what in ("fills", "early", "deaf", "block", "silent", "frozen"):
             setattr(self, what, a[0] == "on")
             self._answer()
-        elif what in ("late", "cut", "slow", "snap", "refuse"):
+        elif what in ("late", "cut", "slow", "snap", "refuse", "ahead"):
             setattr(self, what, int(a[0]))
+        elif what == "money":
+            self.money = a[0]
         elif what == "outage":
             self.broken = self.deaf = self.block = self.silent = a[0] == "on"
             for t in self.streams if a[0] == "lost" else ():

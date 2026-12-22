@@ -71,8 +71,8 @@ def timed(x, buy, limit=60, least=0.1):
 
 def midpoints(d):
     """{symbol: (seconds after 9:30, cents)} of the exchange's trades at half-cent prices, which are national midpoints."""
-    f = ROOT / "data" / ("nasdaq" if d in plan.NASDAQ["days"] else "iex") / f"{d}_trades.parquet"
-    t = pq.read_table(f).to_pandas()
+    f = [ROOT / "data" / v / f"{d}_trades.parquet" for v in ("nasdaq", "iex")]
+    t = pq.read_table(next(x for x in f if x.exists())).to_pandas()
     t = t[t.px % 100 == 50]
     start = pd.Timestamp(f"{d[:4]}-{d[4:6]}-{d[6:]} 09:30", tz="America/New_York").value
     return {str(s): ((g.t.to_numpy() - start) / 1e9, g.px.to_numpy() / 100) for s, g in t.groupby("s", observed=True)}

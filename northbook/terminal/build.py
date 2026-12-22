@@ -11,6 +11,7 @@ from ..ibkr.pacing import backfill_hours
 from ..lab.prices import ROOT
 from ..market import sim
 from ..models import kyle
+from ..real import report
 from .engine import Engine, play
 
 SITE = ROOT / "site"
@@ -70,6 +71,14 @@ def audit(a):
                 timing=d["timing_vs_constant_exposure_sharpe"], out=d["net_sum_days_out_of_spy"] / d["net_sum"], days_out=d["days_out"], raw=a["g50"]["unhedged_sharpe"], spy=a["g50"]["spy_sharpe"])
 
 
+def real():
+    """What came of the same models and ideas on real prices."""
+    r = report.build()
+    first = r["sections"][0]["rows"][0]
+    assert "forecast" in first["claim"] and first["verdict"] == "holds" and first["result"].startswith("It explained")
+    return dict(answer=r["answer"], forecast=f"On recorded quotes of real funds it{first['result'][2:]}.")
+
+
 def lab():
     d = json.loads((ROOT / "runs" / "daily.json").read_text())
     b = json.loads((ROOT / "runs" / "book.json").read_text())
@@ -77,7 +86,7 @@ def lab():
     a = ROOT / "runs" / "audit.json"
     return dict(daily=d, book=b, feeds=FEEDS, guard=guard_cases(), costs=costs(), backfill=round(backfill_hours(1_000_000, "BID_ASK"), 1),
                 kyle=dict(lam=[round(float(v), 4) for v in s.lam], left=[round(float(v), 4) for v in s.sigma]),
-                audit=audit(json.loads(a.read_text())) if a.exists() else None, built=time.strftime("%Y-%m-%d"))
+                audit=audit(json.loads(a.read_text())) if a.exists() else None, real=real(), built=time.strftime("%Y-%m-%d"))
 
 
 def tape(seed=2082, warm=7200, seconds=1800, heavy=15):

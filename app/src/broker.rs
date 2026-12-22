@@ -8,12 +8,12 @@
 //! up, quoting options and sending orders can take seconds. One thread does that for orders in turn. Each step of an
 //! order that gets out of a position has a thread of its own, so that waits for nothing else.
 
-use crate::feed::{World, dial, take};
+use crate::feed::{MISTAKE, World, dial, take};
 use crate::fmt::{num, pct, usd};
 use crate::options;
-use crate::orders::{Cmd, Held, News, Opt, Order, Orders, Paper, Route, SLOW, State, Until, now, what};
+use crate::orders::{Cmd, Held, News, Opt, Order, Orders, Paper, Retry, Route, SLOW, State, Until, now, what};
 use crate::rules::VENUES;
-use ibapi::accounts::{PnL, Position, PositionUpdate};
+use ibapi::accounts::{AccountSummaryResult, PnL, Position, PositionUpdate};
 use ibapi::client::blocking::{Client, Subscription};
 use ibapi::contracts::{Contract, ExpirationDate, OptionRight, SecurityType, TradingSession};
 use ibapi::market_data::MarketDataType;
@@ -22,6 +22,7 @@ use ibapi::notices::{Notice, TwsLink};
 use ibapi::orders::{Action, ExecutionFilter, Executions, Order as Ticket, OrderStatusKind, OrderType, OrderUpdate, Orders as Listed, TimeInForce};
 use ibapi::subscriptions::SubscriptionItem;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -34,12 +35,23 @@ const LOOKUP: Duration = Duration::from_secs(10);
 /// How long after a connection comes up TWS may still be without its own list of open orders. One was seen to send them
 /// 2 s after it restarted, and another had them when asked after 5 s.
 const SETTLED: Duration = Duration::from_secs(10);
+const LIVE_ACCOUNT: &str = "This is not a paper account. Northbook only sends orders to paper accounts";
+/// How far this computer's clock may be from IBKR's, in seconds. Market hours and the age of orders go by it.
+const DRIFT: i64 = 60;
 
-/// Connect the paper account. Orders wait until IBKR has listed its positions and today's profit.
+/// Connect the paper account, because the user asked for it. Orders wait until IBKR has listed its positions and today's
+/// profit.
 pub fn connect(world: Arc<Mutex<World>>, port: u16, wake: impl Fn() + Send + Sync + 'static) {
+    take(&world).orders.tries = 0;
+    begin(world, port, wake);
+}
+
+/// The same for a connection that ended by itself.
+pub fn begin(world: Arc<Mutex<World>>, port: u16, wake: impl Fn() + Send + Sync + 'static) {
     let (tx, rx) = channel();
     {
         let o = &mut take(&world).orders;
+        o.again = None;
         if let Some(s) = o.send.take() {
             let _ = s.send(Cmd::Stop);
         }
@@ -50,18 +62,29 @@ pub fn connect(world: Arc<Mutex<World>>, port: u16, wake: impl Fn() + Send + Syn
         .name("orders".into())
         .spawn(move || {
             let mine = tx.clone();
-            if let Err(e) = run(&world, port, mine, &rx, &wake) {
+            let r = catch_unwind(AssertUnwindSafe(|| run(&world, port, mine, &rx, &wake)));
+            let broke = r.is_err();
+            if let Err(e) = r.unwrap_or_else(|_| Err(MISTAKE.into())) {
                 // A newer connection has told this one to stop.
                 if !rx.try_iter().any(|c| c == Cmd::Stop) {
                     let w = &mut take(&world);
                     let needed = matches!(w.orders.paper, Paper::Live { .. }) && w.trades();
                     let o = &mut w.orders;
                     o.lost();
+                    // After a mistake in the part that sends orders, the user decides whether to go on.
+                    let again = o.good.filter(|_| !broke && e != LIVE_ACCOUNT);
+                    if let Some(p) = again {
+                        o.again = Some(Retry::after(p, o.tries));
+                        o.tries += 1;
+                    }
                     o.paper = Paper::Failed(e.clone());
-                    if needed {
-                        o.warn(format!("{e}. Your alerts can't trade until you connect again"), Until::Back);
+                    let then = if again.is_some() { "Northbook keeps trying to get it back" } else { "Connect it again" };
+                    if broke {
+                        o.warn(format!("The connection to the paper account stopped, so look in TWS for what is open. {e}"), Until::Read);
+                    } else if needed {
+                        o.warn(format!("{e}. Your alerts can't trade until the paper account is back. {then}"), Until::Back);
                     } else if o.open() > 0 {
-                        o.warn(e, Until::Back);
+                        o.warn(format!("{e}. {then}"), Until::Back);
                     }
                 }
             }
@@ -185,22 +208,33 @@ fn run(world: &Mutex<World>, port: u16, tx: Sender<Cmd>, rx: &Receiver<Cmd>, wak
     let accounts = client.handshake_managed_accounts().to_vec();
     let Some(account) = accounts.first().cloned() else { return Err("IBKR named no account".into()) };
     if !accounts.iter().all(|a| a.starts_with("DU") || a.starts_with("DF")) {
-        return Err("This is not a paper account. Northbook only sends orders to paper accounts".into());
+        return Err(LIVE_ACCOUNT.into());
     }
     let link = &Link { client: &client, account, known: Mutex::new(HashMap::new()) };
-    let act = &|c| {
-        match c {
-            Cmd::Price(k) => price(link, world, &k),
-            Cmd::Place { key, hold } => place(link, world, &key, hold),
+    let act = &|c: Cmd| {
+        let work = || match &c {
+            Cmd::Price(k) => price(link, world, k),
+            Cmd::Place { key, hold } => place(link, world, key, *hold),
             _ => {}
+        };
+        if catch_unwind(AssertUnwindSafe(work)).is_err() {
+            take(world).orders.warn(format!("An order may not have been sent, so look in TWS. {MISTAKE}"), Until::Read);
         }
         wake();
     };
     std::thread::scope(|s| {
         let (work, jobs) = channel();
         s.spawn(move || jobs.into_iter().for_each(act));
+        s.spawn(move || {
+            let off = link.client.server_time().map_or(0, |t| now() - t.unix_timestamp());
+            if off.abs() > DRIFT {
+                let far = if off.abs() < 120 { format!("{} seconds", off.abs()) } else { format!("{} minutes", off.abs() / 60) };
+                take(world).orders.warn(format!("This computer's clock is {far} {} IBKR's. Set it right, because market hours and the age of orders go by it", if off > 0 { "ahead of" } else { "behind" }), Until::Read);
+                wake();
+            }
+        });
         let hand = |c, out: bool| if out { s.spawn(move || act(c)); } else { let _ = work.send(c); };
-        let r = listen(link, world, tx, rx, &hand, wake);
+        let r = listen(link, port, world, tx, rx, &hand, wake);
         // The others may be waiting for an answer that will not come any more.
         client.disconnect();
         drop(work);
@@ -267,7 +301,7 @@ impl Patience {
 
 /// Hear what IBKR says about orders, positions and profit, and cancel. What new orders need is handed on by `hand`, which is
 /// also told whether the order gets out of a position.
-fn listen(l: &Link, world: &Mutex<World>, tx: Sender<Cmd>, rx: &Receiver<Cmd>, hand: &dyn Fn(Cmd, bool), wake: &dyn Fn()) -> Result<(), String> {
+fn listen(l: &Link, port: u16, world: &Mutex<World>, tx: Sender<Cmd>, rx: &Receiver<Cmd>, hand: &dyn Fn(Cmd, bool), wake: &dyn Fn()) -> Result<(), String> {
     let (client, account) = (l.client, &l.account);
     let stand_in = account == "DUSTANDIN";
     // Listen before asking, so nothing falls between the two.
@@ -275,8 +309,10 @@ fn listen(l: &Link, world: &Mutex<World>, tx: Sender<Cmd>, rx: &Receiver<Cmd>, h
     {
         let o = &mut take(world).orders;
         o.send = Some(tx);
-        o.paper = Paper::Live { account: account.clone(), stand_in };
+        (o.paper, o.good, o.money) = (Paper::Live { account: account.clone(), stand_in }, Some(port), None);
     }
+    // The currency of today's profit. Without an answer the page says less.
+    let mut summary = client.account_summary("All", &["NetLiquidation"]).ok();
     let mut up = Instant::now();
     let mut patience = Patience { vain: 0, after: up };
     // TWS's own connection to IBKR: whether it is lost, and how often it came back.
@@ -420,11 +456,23 @@ fn listen(l: &Link, world: &Mutex<World>, tx: Sender<Cmd>, rx: &Receiver<Cmd>, h
         if zero && pnl.as_ref().is_some_and(|p| p.0.elapsed() > Duration::from_secs(3)) {
             (zero, take(world).orders.pnl) = (false, Some(0.0));
         }
+        while let Some(i) = summary.as_ref().and_then(|s| s.try_next()) {
+            match i {
+                Ok(SubscriptionItem::Data(AccountSummaryResult::Summary(a))) if a.account == *account && !a.currency.is_empty() => take(world).orders.money = Some(a.currency),
+                Ok(SubscriptionItem::Data(AccountSummaryResult::Summary(_)) | SubscriptionItem::Notice(_) | SubscriptionItem::Gap(_)) => continue,
+                _ => {}
+            }
+            (summary, got) = (None, true);
+        }
         if beat.elapsed() > Duration::from_secs(1) {
             beat = at;
             let o = &mut take(world).orders;
+            // One that comes up and ends at once is not tried every ten seconds for ever.
+            if up.elapsed() > Duration::from_secs(60) {
+                o.tries = 0;
+            }
             if let Some(loss) = o.past() {
-                o.halt(&format!("The paper account is down {} today, past your {} limit. Northbook stopped sending orders", usd(loss, 0), usd(o.limits.loss, 0)), true);
+                o.halt(&format!("The paper account is down {} today, past your {} limit. Northbook stopped sending orders", o.cash(loss), o.cash(o.limits.loss)), true);
             }
             if !is.0 {
                 o.insist();
@@ -490,8 +538,12 @@ fn hear(o: &mut Orders, u: OrderUpdate) {
         }
         OrderUpdate::OpenOrder(d) => {
             let k = &d.order.order_ref;
+            let n = news(&d.order_state.status);
+            if n == Some(News::Open) && o.find(k).is_none() {
+                o.stray(k, format!("{} {} {}", if d.order.action == Action::Buy { "buy" } else { "sell" }, num(d.order.total_quantity, 0), d.contract.symbol));
+            }
             o.found(k, d.order.order_id, d.order.total_quantity, d.order.limit_price);
-            if let Some(n) = news(&d.order_state.status) {
+            if let Some(n) = n {
                 o.heard(k, n, 0.0, 0.0);
             }
         }

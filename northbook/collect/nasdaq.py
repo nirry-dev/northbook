@@ -225,4 +225,4 @@ def collect(day, chunks, folder=OUT, symbols=SYMBOLS, say=print):
 if __name__ == "__main__":
     for x in sys.argv[1:]:
         if not (OUT / f"{x}.json").exists():
-            collect(x, _download(f"{LIST}S{x[4:]}{x[2:4]}-v50.txt.gz"))
+            collect(x, _download(LIST + (f"S{x[4:]}{x[2:4]}-v50.txt.gz" if x > "2025" else f"{x[4:]}{x[:4]}.NASDAQ_ITCH50.gz")))

@@ -72,7 +72,9 @@ pub fn show(ui: &mut Ui, l: &Lab, s: &mut Ideas) {
                 let left = (ui.available_width() * 0.6).max(520.0);
                 ui.allocate_ui_with_layout(vec2(left, h), Layout::top_down(Align::Min), |ui| table(ui, l, s, &v));
                 ui.add_space(14.0);
-                ui.allocate_ui_with_layout(vec2(ui.available_width(), h), Layout::top_down(Align::Min), |ui| detail(ui, l, s, &v));
+                ui.allocate_ui_with_layout(vec2(ui.available_width(), h), Layout::top_down(Align::Min), |ui| {
+                    ScrollArea::vertical().id_salt("detail").auto_shrink([false; 2]).show(ui, |ui| detail(ui, l, s, &v));
+                });
             });
         })
     });
@@ -89,34 +91,33 @@ fn controls(ui: &mut Ui, l: &Lab, s: &mut Ideas, v: &Verdict) {
         });
     });
     ui.label(small("The lab registered these rules, then changed the luck test after its first results. Change them and see which verdicts hold."));
-    if !l.daily {
-        ui.label(small("Costs, hedge and years are locked. They need each day's returns, and the prices behind those may not be passed on. The README says how to make your own."));
-    }
     ui.add_space(4.0);
-    ui.add_enabled_ui(l.daily, |ui| {
+    if l.daily {
         knob(ui, "Trading costs", format!("{}×", num(j.costs, 2)), "1× is IBKR Canada's price list plus half the bid-ask gap", Slider::new(&mut j.costs, 0.0..=3.0).step_by(0.05));
         ui.label("Market exposure removed by");
         choose(ui, &mut j.hedge, &Hedge::ALL.map(|h| (h, h.name())));
         ui.add_enabled_ui(j.hedge != Hedge::None, |ui| {
             knob(ui, "Yearly cost of that hedge", pct(j.carry, 1), "The lab charged nothing for holding the hedge. A real one costs borrowing or fund fees", Slider::new(&mut j.carry, 0.0..=0.03).step_by(0.001));
         });
-    });
-    rule(ui);
+        rule(ui);
+    }
     knob(ui, "Must beat luck by", pct(j.luck, 0), "Share of worthless-idea searches whose best result this one has to beat", Slider::new(&mut j.luck, 0.5..=0.99).step_by(0.01));
     ui.label("Market states it must work in");
     choose(ui, &mut j.regimes, &[(0, "0"), (1, "1"), (2, "2"), (3, "3")]);
     ui.add_space(4.0);
     knob(ui, "Overfitting risk allowed", pct(j.pbo, 0), "How often the best idea in one half of the data may land in the bottom half of the other", Slider::new(&mut j.pbo, 0.05..=1.0).step_by(0.05));
-    ui.add_enabled(l.daily, Checkbox::new(&mut j.winners_only, "Measure it among winners only")).on_hover_text("Leaves out ideas that lose money, which are easy to beat");
+    if l.daily {
+        ui.checkbox(&mut j.winners_only, "Measure it among winners only").on_hover_text("Leaves out ideas that lose money, which are easy to beat");
+    }
     let c = if v.pbo > j.pbo { RED } else { INK };
     pair(ui, &format!("Risk now, {} ideas", v.pbo_of), pct(v.pbo, 0), c);
-    rule(ui);
     let y = |t: usize| l.dates[t.min(l.dates.len() - 1)][..4].to_string();
     let (mut a, mut b) = (j.from, j.to);
-    ui.add_enabled_ui(l.daily, |ui| {
+    if l.daily {
+        rule(ui);
         knob(ui, "Research starts", y(a), "Drop early years", Slider::new(&mut a, l.start..=l.split - 756).step_by(21.0));
         knob(ui, "Research ends", y(b - 1), "Drop late years. The held-back years after 2021 cannot be added", Slider::new(&mut b, l.start + 756..=l.split).step_by(21.0));
-    });
+    }
     if a != j.from {
         b = b.max(a + 756);
     } else if b != j.to {
@@ -135,6 +136,10 @@ fn controls(ui: &mut Ui, l: &Lab, s: &mut Ideas, v: &Verdict) {
     }
     if j.costs != 1.0 || j.hedge != Hedge::Trailing || j.carry > 0.0 || a != l.start || j.to != l.split {
         ui.label(small("The luck bar was measured with the original costs, hedge and years, so it is approximate here."));
+    }
+    if !l.daily {
+        rule(ui);
+        ui.label(small("Costs, the hedge and the years can be changed too, once each day's returns are on this computer. The prices behind them may not be passed on, so you make your own: see \"Daily returns for the Ideas page\" in the README."));
     }
 }
 
@@ -156,10 +161,11 @@ fn strip(ui: &mut Ui, l: &Lab, s: &mut Ideas, v: &Verdict) {
     let top = h.iter().copied().fold(1.0, f64::max);
     for (k, c) in h.iter().enumerate().filter(|q| *q.1 > 0.0) {
         let x = lo + k as f64 * step;
-        g.bar(x + 0.06 * step, x + 0.94 * step, 0.0, 0.8 * c / top, LINE);
+        g.bar(x + 0.06 * step, x + 0.94 * step, 0.0, 0.8 * c / top, EDGE);
     }
     g.p.hline(g.r.x_range(), g.r.bottom(), Stroke::new(1.0, EDGE));
-    g.grid_x(&ticks(lo, hi, 10), |v| num(v, 1));
+    let t = ticks(lo, hi, 10);
+    g.grid_x(&t, |v| num(v, places(gap(&t)).max(1)));
     g.p.text(pos2(g.r.right(), g.r.bottom() + 22.0), Align2::RIGHT_TOP, "Sharpe ratio over the research years", body(13.0), DIM);
     let right = v.bar < lo + 0.6 * (hi - lo);
     g.c.vline(g.sx(v.bar), g.r.y_range(), Stroke::new(1.5, TEAL));
@@ -180,8 +186,11 @@ fn strip(ui: &mut Ui, l: &Lab, s: &mut Ideas, v: &Verdict) {
     let ptr = g.resp.hover_pos();
     let near = ptr.and_then(|p| (0..at.len()).map(|i| (at[i].distance(p), i)).filter(|q| q.0 < 13.0).min_by(|a, b| a.0.total_cmp(&b.0))).map(|q| q.1);
     for (i, q) in at.iter().enumerate() {
-        let c = if v.rows[i].pass { TEAL } else { INDIGO };
-        g.p.circle(*q, 6.0, c, Stroke::new(1.5, BG));
+        // A ring for one that fails and a full dot for one that passes, so colour is not all that tells them apart.
+        g.p.circle(*q, 6.0, if v.rows[i].pass { TEAL } else { BG }, Stroke::new(1.5, BG));
+        if !v.rows[i].pass {
+            g.p.circle_stroke(*q, 4.2, Stroke::new(2.0, INDIGO));
+        }
         if i == s.sel || near == Some(i) {
             g.p.circle_stroke(*q, 8.0, Stroke::new(1.8, INK));
         }
@@ -198,12 +207,21 @@ fn strip(ui: &mut Ui, l: &Lab, s: &mut Ideas, v: &Verdict) {
 
 fn table(ui: &mut Ui, l: &Lab, s: &mut Ideas, v: &Verdict) {
     let w = ui.available_width() - 12.0;
-    let cols = [(Col::Name, "Idea", 0.0), (Col::Sharpe, "Sharpe", 0.445), (Col::Luck, "Beats luck", 0.565), (Col::Double, "At 2× costs", 0.695), (Col::Verdict, "Your rules", 0.725)];
+    // A narrow window has no room for the costs column.
+    let slim = w < 540.0;
+    let at: [f32; 5] = if slim { [0.0, 0.475, 0.62, f32::NAN, 0.655] } else { [0.0, 0.445, 0.565, 0.695, 0.725] };
+    let cols = [
+        (Col::Name, "Idea", ""),
+        (Col::Sharpe, "Sharpe", "Yearly return divided by how much it swings. 0 is no gain, 1 is good"),
+        (Col::Luck, "Beats luck", "How often it beats the best of 31 worthless ideas"),
+        (Col::Double, "At 2× costs", "The Sharpe ratio if every trade cost twice as much"),
+        (Col::Verdict, "Your rules", "The first of your rules it fails, if any"),
+    ];
     let (rect, _) = ui.allocate_exact_size(vec2(w, 26.0), Sense::hover());
-    for (k, (c, name, x)) in cols.iter().enumerate() {
+    for (k, (c, name, hint)) in cols.iter().enumerate().filter(|q| at[q.0].is_finite()) {
         let right = (1..=3).contains(&k);
         let g = ui.painter().layout_no_wrap(name.to_string(), body(13.0), if s.sort.0 == *c { INK } else { DIM });
-        let x = rect.left() + 8.0 + *x as f32 * (w - 8.0);
+        let x = rect.left() + 8.0 + at[k] * (w - 8.0);
         let r = Rect::from_min_size(pos2(if right { x - g.size().x } else { x }, rect.top() + 3.0), g.size());
         let resp = ui.interact(r.expand2(vec2(5.0, 4.0)), ui.scope_id().with(("sort", k)), Sense::click());
         resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Sort by {name}")));
@@ -213,6 +231,8 @@ fn table(ui: &mut Ui, l: &Lab, s: &mut Ideas, v: &Verdict) {
             let q = pos2(r.right() + 8.0, y);
             ui.painter().add(Shape::convex_polygon(vec![q + vec2(-3.5, -2.0 * d), q + vec2(3.5, -2.0 * d), q + vec2(0.0, 3.0 * d)], INK, Stroke::NONE));
         }
+        focus(ui, &resp);
+        let resp = if hint.is_empty() { resp } else { resp.on_hover_text(*hint) };
         if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
             s.sort = (*c, if s.sort.0 == *c { !s.sort.1 } else { *c != Col::Name });
         }
@@ -248,21 +268,29 @@ fn table(ui: &mut Ui, l: &Lab, s: &mut Ideas, v: &Verdict) {
             if s.sel == i || resp.hovered() || resp.has_focus() {
                 p.rect_filled(r, 5.0, if s.sel == i { RAISE } else { PANEL });
             }
-            let y = r.center().y;
-            let x = |f: f64| r.left() + 8.0 + f as f32 * (w - 8.0);
-            let mut job = text::LayoutJob::simple_singleline(d.name.clone(), body(14.0), INK);
-            job.wrap = text::TextWrapping::truncate_at_width(x(0.38) - x(0.0));
-            let g = p.layout_job(job);
-            p.galley(pos2(x(0.0), y - g.size().y / 2.0), g, INK);
-            for (f, t, c) in [(0.445, num(q.sharpe, 2), tone(q.sharpe)), (0.565, pct(q.luck, 0), INK), (0.695, num(q.double, 2), tone(q.double))] {
-                p.text(pos2(x(f), y), Align2::RIGHT_CENTER, t, body(14.0), c);
+            if resp.has_focus() {
+                p.rect_stroke(r, 5.0, Stroke::new(1.5, INK), StrokeKind::Inside);
             }
-            p.circle_filled(pos2(x(0.725) + 5.0, y), 4.0, if q.pass { TEAL } else { EDGE });
-            p.text(pos2(x(0.725) + 16.0, y), Align2::LEFT_CENTER, q.why(), body(14.0), if q.pass { INK } else { DIM });
+            let y = r.center().y;
+            let x = |k: usize| r.left() + 8.0 + at[k] * (w - 8.0);
+            let mut job = text::LayoutJob::simple_singleline(d.name.clone(), body(14.0), INK);
+            job.wrap = text::TextWrapping::truncate_at_width(x(1) - x(0) - 40.0);
+            let g = p.layout_job(job);
+            p.galley(pos2(x(0), y - g.size().y / 2.0), g, INK);
+            for (k, t, c) in [(1, num(q.sharpe, 2), tone(q.sharpe)), (2, pct(q.luck, 0), INK), (3, num(q.double, 2), tone(q.double))] {
+                if at[k].is_finite() {
+                    p.text(pos2(x(k), y), Align2::RIGHT_CENTER, t, body(14.0), c);
+                }
+            }
+            let c = pos2(x(4) + 5.0, y);
+            if q.pass { p.circle_filled(c, 4.0, TEAL) } else { p.circle_stroke(c, 3.5, Stroke::new(1.5, DIM)) };
+            p.text(pos2(x(4) + 16.0, y), Align2::LEFT_CENTER, q.why(), body(14.0), if q.pass { INK } else { DIM });
             if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
                 s.sel = i;
             }
         }
+        paged(ui);
+        follow(ui);
     });
 }
 
@@ -283,7 +311,7 @@ fn detail(ui: &mut Ui, l: &Lab, s: &mut Ideas, v: &Verdict) {
         let h = (ui.available_height() - 198.0).clamp(120.0, 330.0);
         let end = if d.official.vault.is_some() { l.dates.len() - 1 } else { l.split };
         let g = plot(ui, vec2(ui.available_width(), h), [46.0, 6.0, 22.0, 24.0], (xs(l.start), xs(end)), y, &format!("Growth of {}", d.claim));
-        g.grid_y(4, |v| pct(v, 0));
+        g.grid_y(4, |v, s| pct(v, places(100.0 * s)));
         g.grid_x(&ticks(g.x.0, g.x.1, 6), |v| num(v, 0).replace(',', ""));
         g.hline(0.0, EDGE);
         if j.from > l.start {
@@ -300,12 +328,12 @@ fn detail(ui: &mut Ui, l: &Lab, s: &mut Ideas, v: &Verdict) {
         }
         if d.official.vault.is_some() {
             g.vline(xs(l.split), DIM);
-            names.push(("Held-back years", RED));
+            names.push(("Held back", RED));
         }
         let mut x = g.resp.rect.left();
         for (n, c) in names {
-            g.p.hline(x..=x + 13.0, g.resp.rect.top() + 9.0, Stroke::new(3.0, c));
-            x = g.p.text(pos2(x + 18.0, g.resp.rect.top()), Align2::LEFT_TOP, n, body(13.0), INK).right() + 14.0;
+            g.p.hline(x..=x + 12.0, g.resp.rect.top() + 9.0, Stroke::new(3.0, c));
+            x = g.p.text(pos2(x + 17.0, g.resp.rect.top()), Align2::LEFT_TOP, n, body(13.0), INK).right() + 11.0;
         }
         if let Some(q) = g.hover() {
             let near = |c: &Vec<(usize, f64)>| c.iter().copied().min_by(|a, b| (xs(a.0) - q).abs().total_cmp(&(xs(b.0) - q).abs())).unwrap();
@@ -327,7 +355,10 @@ fn detail(ui: &mut Ui, l: &Lab, s: &mut Ideas, v: &Verdict) {
     pair(ui, "Costs a year", pct(r.cost_year, 1), INK);
     if let Some(q) = l.real.ideas.get(&d.id) {
         let [a, b] = &l.real.years;
-        pair(ui, &format!("Sharpe, {a} to {b}"), format!("{}, {}", num(q.sharpe, 2), if q.passes { "passed" } else { "failed" }), if q.passes { TEAL } else { INK });
+        pair(ui, &format!("Sharpe, {a} to {b}"), format!("{}, {}", num(q.sharpe, 2), q.verdict.name().to_lowercase()), INK);
+        if q.breakeven > 0.0 {
+            pair(ui, "Nothing left then if a trade cost", pct(q.breakeven / 100.0, 2), INK);
+        }
     }
     if let Some(q) = &d.official.vault {
         pair(ui, "Sharpe, held-back years", num(q.sharpe, 2), INK);

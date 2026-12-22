@@ -36,7 +36,7 @@ class Hub:
             await self.send(dict(kind=self.a.feed, symbol=self.a.symbol, invented=self.invented, frame=e.frame(heavy=e.now % 15 == 0 or e.now == last + 1 and self.fresh)))
             self.fresh = False
         elif e.now // 30 != last // 30:
-            await self.send(dict(kind=self.a.feed, status=f"Warming up: {e.now // 60} of about 31 minutes of data collected"))
+            await self.send(dict(kind=self.a.feed, status=f"Warming up: {e.now // 60} of 32 minutes of data collected"))
         return e.now
 
     async def simulated(self):
@@ -90,6 +90,9 @@ def app(a):
     hub, w = Hub(a), web.Application()
 
     async def ws(req):
+        # Any page open in the browser can reach this address, but only this server's own page may listen in.
+        if req.host.split(":")[0] not in ("127.0.0.1", "localhost") or req.headers.get("Origin", f"http://{req.host}") != f"http://{req.host}":
+            raise web.HTTPForbidden()
         s = web.WebSocketResponse(heartbeat=20)
         await s.prepare(req)
         hub.clients.add(s)

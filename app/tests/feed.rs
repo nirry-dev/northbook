@@ -110,17 +110,17 @@ fn ibkr_connection() {
         // Trades are signed against the quote before them; if they were matched to the wrong quote these collapse.
         assert!(w.eng.ofi.r2 > 0.4 && w.eng.kyle.b > 0.02);
     }
-    // The gateway goes just as a signal starts waiting for a better moment, with the forecast well against it.
+    // The gateway goes just as a signal starts waiting for a better moment, with the book well against it.
     let mut desk = loop {
         let now = w.lock().unwrap();
-        if now.eng.quotes.alpha.abs() > 0.3 {
+        if now.eng.signals()[3].abs() > 0.4 {
             break now;
         }
         drop(now);
         std::thread::sleep(Duration::from_millis(5));
     };
     (desk.orders.route, desk.orders.with.wait) = (Route::Practice, true);
-    let act = if desk.eng.quotes.alpha > 0.0 { Act::Sell } else { Act::Buy };
+    let act = if desk.eng.signals()[3] > 0.0 { Act::Sell } else { Act::Buy };
     desk.eng.fired.push(Fired { act, lots: 1.0, why: "test".into() });
     drop(g);
     drop(desk);

@@ -21,6 +21,8 @@ const H: usize = 30;
 const MARK: usize = 10;
 pub const PARENT: f64 = 1200.0;
 const KEEP: usize = 7200;
+/// How many orders the trade-burst model can look back on.
+const TRADES: usize = 20000;
 /// A trade further outside the quote than this share of the price, and than five spreads, was agreed elsewhere or earlier
 /// and is only reported now. On recorded days none of IEX's own 613,000 trades strayed so far, and 20 of Nasdaq's 3.4
 /// million. Of those reported nationwide one in 5,000 did, by up to 9.7%, and would pull the price level and the forecast.
@@ -38,7 +40,7 @@ pub struct Fill {
     pub side: f64,
     pub px: f64,
     pub lots: f64,
-    fee: f64,
+    pub fee: f64,
 }
 
 /// Two resting orders with queue positions, driven by quotes and trades.
@@ -56,6 +58,82 @@ pub struct Shadow {
     pub cash: f64,
     pub fees: f64,
     pub fills: Vec<Fill>,
+}
+
+/// A price in cents, without the noise that turning dollars into cents leaves: 100 × 270.03 is a hair under 27,003, and
+/// prices are compared exactly here.
+fn cents(v: f64) -> f64 {
+    (100.0 * v).round() / 100.0
+}
+
+/// The likeliest of the three states of the market, and the calmest of equals.
+pub fn likeliest(p: &V3) -> usize {
+    let top = p.iter().copied().fold(0.0, f64::max);
+    p.iter().position(|v| *v >= top - 1e-9).unwrap_or(0)
+}
+
+/// The longest an order waits for a better moment, in seconds.
+pub const WAIT: usize = 60;
+
+/// Whether the price is about to move against an order, by the balance of the book: 70% of the shares at the best prices are
+/// on the order's own side. northbook/real/desk.py tested exactly this, and its forecasts did no better.
+pub fn leans(book: f64, buy: bool) -> bool {
+    0.4 <= if buy { book } else { -book }
+}
+
+/// A buy and a sell made up at the start of a minute, which wait like the user's orders.
+#[derive(Clone, Debug)]
+struct Pair {
+    since: usize,
+    /// Each one's price a second later, whether it goes in the next second, and what waiting saved it in cents a share.
+    now: [f64; 2],
+    go: [bool; 2],
+    saved: [Option<f64>; 2],
+}
+
+/// What waiting for a better moment would have done today, tried on a pair of orders every minute.
+#[derive(Clone, Default, Debug)]
+pub struct Trial {
+    open: Vec<Pair>,
+    pub n: usize,
+    sum: f64,
+    squares: f64,
+}
+
+impl Trial {
+    fn second(&mut self, t: usize, b: &Book, book: f64, open: bool) {
+        let px = [b.pa, b.pb];
+        for p in &mut self.open {
+            if t == p.since + 1 {
+                p.now = px;
+            }
+            for i in 0..2 {
+                if p.go[i] && p.saved[i].is_none() {
+                    p.saved[i] = Some([p.now[0] - px[0], px[1] - p.now[1]][i]);
+                }
+                p.go[i] |= leans(book, i == 0) || t >= p.since + WAIT;
+            }
+        }
+        // The two orders share the minute's price moves, so they count as one.
+        for v in self.open.extract_if(.., |p| p.saved.iter().all(|v| v.is_some())).map(|p| 0.5 * p.saved.iter().flatten().sum::<f64>()) {
+            (self.n, self.sum, self.squares) = (self.n + 1, self.sum + v, self.squares + v * v);
+        }
+        if open && t % 60 == 0 {
+            self.open.push(Pair { since: t, now: px, go: [leans(book, true), leans(book, false)], saved: [None; 2] });
+        }
+    }
+
+    /// Cents a share saved on average, and how far luck alone could have moved that. None for the first half hour.
+    pub fn saved(&self) -> Option<(f64, f64)> {
+        let n = self.n as f64;
+        let mean = self.sum / n;
+        (self.n >= 30).then(|| (mean, 2.0 * ((self.squares / n - mean * mean).max(0.0) / (n - 1.0)).sqrt()))
+    }
+}
+
+/// A trade reported so far from the quotes that it says nothing about the market now.
+pub fn far(b: &Book, px: f64) -> bool {
+    (px - b.pa).max(b.pb - px) > (FAR * b.mid()).max(5.0 * (b.pa - b.pb))
 }
 
 fn side(b: &Book, d: usize) -> (f64, f64) {
@@ -180,6 +258,54 @@ impl Default for Maker {
     }
 }
 
+/// What a market maker goes by when it sets its quotes.
+#[derive(Clone, Copy, Debug)]
+pub struct View {
+    pub b: Book,
+    /// Expected move of the mid over the next 30 seconds.
+    pub alpha: f64,
+    /// Variance of the mid a second.
+    pub var: f64,
+    /// How fast fills thin out with distance from the mid.
+    pub k: f64,
+    /// Worst-case loss of 100 shares over half an hour.
+    pub es: f64,
+    /// Chance that the market is not in stress.
+    pub calm: f64,
+}
+
+impl Maker {
+    /// The most it may hold, in hundreds of shares.
+    fn limit(&self, es: f64) -> f64 {
+        (self.budget / es).clamp(0.0, 15.0 * (self.budget / 400.0).max(1.0))
+    }
+
+    /// The same in whole orders. It always takes one, however small the budget.
+    pub fn most(&self, es: f64) -> f64 {
+        self.lots.max((self.limit(es) / self.lots).floor() * self.lots)
+    }
+
+    /// Avellaneda-Stoikov quotes around the mid, leaning with the forecast and away from the `q` it holds.
+    pub fn quotes(&self, q: f64, v: &View) -> Quotes {
+        let gate = if self.gate { v.calm } else { 1.0 };
+        let lean = if self.forecast { gate * v.alpha } else { 0.0 };
+        let cap = self.most(v.es);
+        let r = v.b.mid() + lean - q / self.lots * self.gamma * v.var * 600.0;
+        let half = if self.gamma > 0.0 { (self.gamma / v.k).ln_1p() / self.gamma } else { 1.0 / v.k } + 0.5 * self.gamma * v.var * 60.0;
+        let bid = (r - half + 0.5).floor().min(v.b.pa - 1.0);
+        let ask = (r + half - 0.5).ceil().max(v.b.pb + 1.0);
+        let quiet = gate < 0.5;
+        Quotes {
+            r,
+            bid: (self.on && !(q >= cap || quiet && q >= 0.0)).then_some(bid),
+            ask: (self.on && !(q <= -cap || quiet && q <= 0.0)).then_some(ask),
+            half,
+            gate,
+            alpha: v.alpha,
+        }
+    }
+}
+
 /// The practice account: the user's own market orders.
 #[derive(Clone, Debug, Default)]
 pub struct Account {
@@ -242,15 +368,16 @@ pub enum Metric {
     Price,
 }
 
-/// What an alert waits for when its value comes from the models.
+/// What an alert waits for when its value comes from the models, and when it was set for another stock.
 pub const MODELS: &str = "the models";
+pub const ELSEWHERE: &str = "its own prices";
 
 impl Metric {
     pub const ALL: [Metric; 8] = [Metric::Stress, Metric::Shortfall, Metric::Position, Metric::MakerPnl, Metric::YourPnl, Metric::Forecast, Metric::Spread, Metric::Price];
     pub fn name(self) -> &'static str {
         match self {
             Metric::Stress => "Chance of stress",
-            Metric::Shortfall => "Worst-case loss, 100 shares",
+            Metric::Shortfall => "Loss in a bad half hour",
             Metric::Position => "Maker's position",
             Metric::MakerPnl => "Maker's profit after fees",
             Metric::YourPnl => "Your profit after fees",
@@ -265,9 +392,23 @@ impl Metric {
             Metric::Stress => ("", "%", 1.0),
             Metric::Shortfall | Metric::MakerPnl | Metric::YourPnl => ("$", "", 5.0),
             Metric::Position => ("", " shares", 100.0),
-            Metric::Forecast | Metric::Spread => ("", "¢", 0.1),
+            Metric::Spread => ("", "¢", 0.1),
+            Metric::Forecast => ("", "¢", 0.01),
             Metric::Price => ("$", "", 0.01),
         }
+    }
+    /// A value with its unit: "$590.00", "−$12", "0.31¢". `more` adds decimals.
+    pub fn text(self, v: f64, more: usize) -> String {
+        let (a, b, step) = self.unit();
+        let s = crate::fmt::num(v, more + if step >= 1.0 { 0 } else if step >= 0.1 { 1 } else { 2 });
+        match s.strip_prefix('−') {
+            Some(r) => format!("−{a}{r}{b}"),
+            None => format!("{a}{s}{b}"),
+        }
+    }
+    /// A value and the limit it has passed, with as many decimals as it takes to tell them apart.
+    fn against(self, v: f64, level: f64) -> [String; 2] {
+        (0..4).map(|n| [self.text(v, n), self.text(level, n)]).find(|s| s[0] != s[1]).unwrap_or_else(|| [self.text(v, 4), self.text(level, 4)])
     }
 }
 
@@ -292,7 +433,7 @@ impl Act {
     pub fn name(self) -> &'static str {
         match self {
             Act::Tell => "tell me",
-            Act::StopQuoting => "stop quoting",
+            Act::StopQuoting => "stop the maker",
             Act::Pause => "pause the market",
             Act::Buy => "buy",
             Act::Sell => "sell",
@@ -302,7 +443,37 @@ impl Act {
     }
 }
 
+/// The stock an alert was set for, or `ANY` when it fits whatever prices are on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "String", into = "String")]
+pub struct Ticker([u8; 12]);
+
+impl Ticker {
+    pub const ANY: Ticker = Ticker([0; 12]);
+    pub fn new(s: &str) -> Ticker {
+        let mut t = [0; 12];
+        t.iter_mut().zip(s.bytes().filter(u8::is_ascii_graphic)).for_each(|(t, b)| *t = b);
+        Ticker(t)
+    }
+    pub fn name(&self) -> &str {
+        std::str::from_utf8(&self.0).unwrap_or_default().trim_end_matches('\0')
+    }
+}
+
+impl From<String> for Ticker {
+    fn from(s: String) -> Ticker {
+        Ticker::new(&s)
+    }
+}
+
+impl From<Ticker> for String {
+    fn from(t: Ticker) -> String {
+        t.name().into()
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Rule {
     pub on: bool,
     pub metric: Metric,
@@ -310,12 +481,15 @@ pub struct Rule {
     pub level: f64,
     pub act: Act,
     /// Hundreds of shares, or option contracts, for a rule that trades.
-    #[serde(default = "one")]
     pub lots: f64,
+    /// A rule that trades, or watches the price, means the stock it was set for and waits while other prices are on.
+    pub home: Ticker,
 }
 
-fn one() -> f64 {
-    1.0
+impl Default for Rule {
+    fn default() -> Self {
+        Rule { on: false, metric: Metric::Price, above: true, level: 0.0, act: Act::Tell, lots: 1.0, home: Ticker::ANY }
+    }
 }
 
 /// A rule that wants a trade.
@@ -331,8 +505,15 @@ pub struct Note {
     pub t: f64,
     pub who: &'static str,
     pub text: String,
-    /// Set on a triggered rule; the value is its serial number.
-    pub alert: Option<u64>,
+    /// Set when an alert has fired.
+    pub alert: Option<Alarm>,
+}
+
+/// An alert that has fired: its serial number, and what it did.
+#[derive(Clone, Copy, Debug)]
+pub struct Alarm {
+    pub id: u64,
+    pub act: Act,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -353,7 +534,7 @@ impl Series {
     }
     /// `k` steps back from the end (0 is the last value).
     pub fn back(&self, k: usize) -> f64 {
-        self.0[self.0.len() - 1 - k.min(self.0.len() - 1)]
+        self.0.get(self.0.len().saturating_sub(k + 1)).copied().unwrap_or(f64::NAN)
     }
     pub fn len(&self) -> usize {
         self.0.len()
@@ -408,6 +589,8 @@ pub struct Sale {
     pub sold: f64,
     pub cash: f64,
     pub arrive: f64,
+    /// What the plan expects the sale to cost, with half the spread and the fees.
+    pub expect: f64,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -433,7 +616,7 @@ static ALERTS: AtomicU64 = AtomicU64::new(0);
 
 /// Where an alert stands.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Arm {
+pub enum Arm {
     Ready,
     /// Its value went past the limit while it could do nothing, and the user knows. It fires once it can, if the value is
     /// past it then. Back inside from this second on, it is ready again.
@@ -470,8 +653,16 @@ pub struct Engine {
     pub var: f64,
     pub state: V3,
     pub k: f64,
-    pub w: [f64; 4],
-    pub fr2: f64,
+    /// Weights of the four signals: from the fit with all of them, and from the one with the balance of the book alone.
+    pub w: [[f64; 4]; 2],
+    /// Moves larger than this count as this much in the fits.
+    clip: f64,
+    /// Both forecasts of each of the last 30 seconds and the one in use, their squared misses so far, and the squared moves.
+    said: VecDeque<[f64; 3]>,
+    miss: [f64; 3],
+    moves: f64,
+    /// Seconds whose forecast has been held against what the price did.
+    pub scored: usize,
     typical: f64,
     pub edge: Edge,
     pub raw: Edge,
@@ -486,6 +677,9 @@ pub struct Engine {
     pub ofi_next: Slope,
     pub ofi_xy: [Vec<f64>; 2],
     pub quotes: Quotes,
+    /// What the makers went by in the last second.
+    pub view: Option<View>,
+    pub trial: Trial,
     pub rules: Vec<Rule>,
     /// Where each rule stands.
     arms: Vec<Arm>,
@@ -497,6 +691,10 @@ pub struct Engine {
     pub barred: Option<&'static str>,
     /// Prices come as fast as the market makes them, so the models take half an hour to get ready.
     pub live: bool,
+    /// The market is closed.
+    pub shut: bool,
+    /// The stock that the prices are for.
+    pub home: Ticker,
     pub pause: bool,
     pub fired: Vec<Fired>,
     pub log: VecDeque<Note>,
@@ -511,9 +709,9 @@ impl Engine {
         Engine {
             book: None, now: 0, sec: Second { px: f64::NAN, ..Default::default() }, h: History::default(), f: VecDeque::new(), trades: VecDeque::new(), r: [0.0; 2], rt: 0.0,
             fee_sell: fs, maker, mine: Shadow::new(fs), base: Shadow::new(fs), you: Account::default(), level: None, hawkes: None, hawkes_fit: (1.0, 0), garch: None, hmm: None,
-            x: 0.0, p: 0.0, bars: vec![], sig: vec![], rv: vec![], reg: vec![], var: 0.0, state: [1.0, 0.0, 0.0], k: 1.5, w: [0.0; 4], fr2: 0.0, typical: 15.0,
+            x: 0.0, p: 0.0, bars: vec![], sig: vec![], rv: vec![], reg: vec![], var: 0.0, state: [1.0, 0.0, 0.0], k: 1.5, w: [[0.0; 4]; 2], clip: 0.0, said: VecDeque::new(), miss: [0.0; 3], moves: 0.0, scored: 0, typical: 15.0,
             edge: Edge::sceptic(), raw: Edge::sceptic(), marked: 0, ew: 0.0, cap: 9.0, tail: None, sale: None, kyle: Slope::default(), kyle_xy: Default::default(),
-            ofi: Slope::default(), ofi_next: Slope::default(), ofi_xy: Default::default(), quotes: Quotes::default(), arms: vec![Arm::Ready; rules.len()], owed: vec![], account: None, barred: None, rules, live: false,
+            ofi: Slope::default(), ofi_next: Slope::default(), ofi_xy: Default::default(), quotes: Quotes::default(), view: None, trial: Trial::default(), arms: vec![Arm::Ready; rules.len()], owed: vec![], account: None, barred: None, rules, live: false, shut: false, home: Ticker::ANY,
             pause: false, fired: vec![], log: VecDeque::new(), signed: 0, rng: Mt::new(1),
         }
     }
@@ -522,7 +720,7 @@ impl Engine {
         self.note(who, text, None);
     }
 
-    fn note(&mut self, who: &'static str, text: String, alert: Option<u64>) {
+    fn note(&mut self, who: &'static str, text: String, alert: Option<Alarm>) {
         if self.log.len() == 400 {
             self.log.pop_front();
         }
@@ -536,8 +734,28 @@ impl Engine {
     }
 
     pub fn add_rule(&mut self, r: Rule) {
-        self.rules.push(r);
+        self.rules.push(Rule { home: self.place(&r), ..r });
         self.arms.push(Arm::Ready);
+    }
+
+    /// The stock that a rule belongs to. It keeps the one it has.
+    fn place(&self, r: &Rule) -> Ticker {
+        match r.act.trades() || r.metric == Metric::Price {
+            false => Ticker::ANY,
+            true if r.home == Ticker::ANY => self.home,
+            true => r.home,
+        }
+    }
+
+    /// Whether a rule was set for another stock than the one whose prices are on.
+    pub fn elsewhere(&self, r: &Rule) -> bool {
+        ![Ticker::ANY, self.home].contains(&r.home) && self.home != Ticker::ANY
+    }
+
+    /// Move an alert to the stock whose prices are on. If it is past its limit there, that has to be crossed first.
+    pub fn adopt(&mut self, i: usize) {
+        self.rules[i].home = self.home;
+        self.arms[i] = self.fresh(&self.rules[i]);
     }
 
     pub fn remove_rule(&mut self, i: usize) {
@@ -549,9 +767,11 @@ impl Engine {
     /// tick, so it cannot act half finished, and once ticked it waits for its limit to be crossed. If its value is not
     /// known yet there is nothing to cross, so it fires as soon as that turns out to be past the limit.
     pub fn change_rule(&mut self, i: usize, r: Rule) {
-        let old = std::mem::replace(&mut self.rules[i], r);
+        let old = self.rules[i];
+        let ticked = !old.on && r == Rule { on: true, home: r.home, ..old };
+        let r = Rule { home: self.place(&r), ..r };
+        self.rules[i] = r;
         if r.act.trades() {
-            let ticked = r == Rule { on: true, ..old } && !old.on;
             self.rules[i].on = ticked;
             if ticked {
                 self.arms[i] = self.fresh(&r);
@@ -589,28 +809,50 @@ impl Engine {
         self.rules.iter().zip(&self.arms).filter(|(_, a)| matches!(a, Arm::Owed(_))).map(|(r, _)| *r).collect()
     }
 
-    /// Prices of the same stock go on after a break, so alerts stand where they stood. The clock starts again.
-    pub fn resume(&mut self, old: &Engine) {
-        self.arms = old.arms.iter().map(|a| match a {
+    /// How the alerts stand, for an engine whose clock starts again. When the next prices are for another stock, only those
+    /// that belong to one keep their place, and what they waited for is over.
+    pub fn stand(&self, same: bool) -> Vec<(Rule, Arm)> {
+        self.rules.iter().zip(&self.arms).filter(|(r, _)| same || r.home != Ticker::ANY).map(|(r, a)| (*r, match a {
             Arm::Spent(_) => Arm::Spent(60),
-            Arm::Owed(_) => Arm::Owed(60),
-            a => *a,
-        }).collect();
-        self.account = old.account;
+            Arm::Owed(_) if same => Arm::Owed(60),
+            _ => Arm::Ready,
+        })).collect()
+    }
+
+    /// Alerts go on from where they stood.
+    pub fn resume(&mut self, kept: &[(Rule, Arm)]) {
+        for (r, a) in self.rules.iter().zip(&mut self.arms) {
+            *a = kept.iter().find(|k| k.0 == *r).map_or(*a, |k| k.1);
+        }
+    }
+
+    /// Take over what is the user's from the engine before, for the same stock: the journal and the practice account. Its
+    /// clock was `ahead` seconds ahead of this one.
+    pub fn inherit(&mut self, old: &mut Engine, ahead: f64) {
+        (self.log, self.you, self.account) = (std::mem::take(&mut old.log), std::mem::take(&mut old.you), old.account);
+        self.log.iter_mut().for_each(|n| n.t -= ahead);
+        self.you.fills.iter_mut().for_each(|f| f.0 -= ahead);
+        self.you.opts.iter_mut().for_each(|o| o.t -= ahead);
     }
 
     /// Whether an alert's value is known. Live prices, their spread and your own profit are from the first quote on.
     /// Everything else, and any trade on the forecast, needs the models. The simulator and recorded days race through
     /// their first half hour, and nothing fires in it.
     pub fn known(&self, r: &Rule) -> bool {
-        (r.metric != Metric::YourPnl || self.account != Some(None))
+        !self.elsewhere(r)
+            && (r.metric != Metric::YourPnl || self.account != Some(None))
             && (self.ready() || self.live && self.book.is_some() && r.act != Act::Follow && matches!(r.metric, Metric::Price | Metric::Spread | Metric::YourPnl))
     }
 
     /// What an alert has to wait for before it can fire, or none.
     pub fn waits(&self, r: &Rule) -> Option<&'static str> {
         if !self.known(r) {
-            return Some(if r.metric == Metric::YourPnl && self.account == Some(None) { "the paper account" } else { MODELS });
+            return Some(match r.metric {
+                _ if self.elsewhere(r) => ELSEWHERE,
+                Metric::YourPnl if self.account == Some(None) => "the paper account",
+                Metric::Price | Metric::Spread | Metric::YourPnl if self.live && r.act != Act::Follow => "a new price",
+                _ => MODELS,
+            });
         }
         self.barred.filter(|_| r.act == Act::Close)
     }
@@ -640,6 +882,11 @@ impl Engine {
         self.say("You", "Started the maker comparison over".into());
     }
 
+    /// The four signals of the last second: distance to fair value, order flow, trade bursts and the balance of the book.
+    pub fn signals(&self) -> [f64; 4] {
+        self.f.back().copied().unwrap_or_default()
+    }
+
     pub fn fees_on_sale(&self) -> f64 {
         self.fee_sell
     }
@@ -648,6 +895,7 @@ impl Engine {
 
     pub fn quote(&mut self, t: f64, b: Book) {
         self.advance(t);
+        let b = Book { pb: cents(b.pb), pa: cents(b.pa), ..b };
         if let Some(o) = self.book {
             let mut e = 0.0;
             if b.pb >= o.pb { e += b.qb }
@@ -664,8 +912,8 @@ impl Engine {
     pub fn trade(&mut self, t: f64, px: f64, lots: f64) {
         self.advance(t);
         let Some(b) = self.book else { return };
-        let mid = b.mid();
-        if (px - b.pa).max(b.pb - px) > (FAR * mid).max(5.0 * (b.pa - b.pb)) {
+        let (mid, px) = (b.mid(), cents(px));
+        if far(&b, px) {
             return;
         }
         self.sec.px = px;
@@ -684,7 +932,7 @@ impl Engine {
             }
             self.rt = t;
             self.r[m] += 1.0;
-            if self.trades.len() == 20000 {
+            if self.trades.len() == TRADES {
                 self.trades.pop_front();
             }
             self.trades.push_back((t, m));
@@ -733,14 +981,17 @@ impl Engine {
             }
             None => [1.0; 2],
         };
-        h.lb.push(lam[0]);
-        h.ls.push(lam[1]);
+        // Without a fit there is no rate to show.
+        let seen = if self.hawkes.is_some() { lam } else { [f64::NAN; 2] };
+        h.lb.push(seen[0]);
+        h.ls.push(seen[1]);
         self.ew += (1.0 - (-0.2f64).exp()) * (s.ofi - self.ew);
         let f = [lvl - mid, self.ew / self.typical, (lam[0] - lam[1]) / (lam[0] + lam[1]), (b.qb - b.qa) / (b.qb + b.qa).max(1e-9)];
         if self.f.len() == KEEP {
             self.f.pop_front();
         }
         self.f.push_back(f);
+        self.trial.second(t, &b, f[3], !self.shut);
         let n = h.mid.len();
         if n > 30 && t % 30 == 0 {
             let r = mid - h.mid.back(30);
@@ -755,20 +1006,19 @@ impl Engine {
             let v = (m.windows(2).map(|w| (w[1] - w[0]).powi(2)).sum::<f64>() + 1.0).ln();
             self.rv.push(v);
             if let Some(q) = &self.hmm {
-                let top = |p: &V3| (0..3).max_by(|a, b| p[*a].total_cmp(&p[*b])).unwrap();
-                let was = top(&self.state);
+                let was = likeliest(&self.state);
                 self.state = q.step(self.state, v);
                 self.reg.push(self.state);
-                let is = top(&self.state);
+                let is = likeliest(&self.state);
                 if is != was {
-                    self.say("Regime", format!("The market moved from {} to {}", REGIMES[was], REGIMES[is]));
+                    self.say("Market", format!("It moved from {} to {}", REGIMES[was], REGIMES[is]));
                 }
             }
         }
         if n >= 1800 {
             self.refit(t);
         }
-        let alpha = (0..4).map(|i| self.w[i] * f[i]).sum();
+        let alpha = self.fuse(mid, &f);
         self.h.alpha.push(alpha);
         if self.garch.is_some() && self.hmm.is_some() {
             self.policy(t, mid, alpha);
@@ -800,13 +1050,16 @@ impl Engine {
             self.level = Some(l);
         }
         if first || t % 120 == 40 {
-            let t0 = t as f64 - 1500.0;
+            // In a busy stock the trades that are kept don't reach back that far.
+            let full = self.trades.len() == TRADES;
+            let t0 = (t as f64 - 1500.0).max(if full { self.trades[0].0 } else { 0.0 });
+            let len = t as f64 - t0;
             let z: Vec<_> = self.trades.iter().filter(|q| q.0 > t0).map(|q| (q.0 - t0, q.1)).collect();
             if z.len() > 50 {
-                let h = Hawkes::fit(&z, 1500.0, self.hawkes.as_ref());
+                let h = Hawkes::fit(&z, len, self.hawkes.as_ref());
                 self.r = [0.0; 2];
                 for &(a, m) in &z {
-                    self.r[m] += (-h.beta * (1500.0 - a)).exp();
+                    self.r[m] += (-h.beta * (len - a)).exp();
                 }
                 self.rt = t as f64;
                 self.hawkes_fit = (h.residual_mean(&z), z.len());
@@ -826,8 +1079,14 @@ impl Engine {
         if self.rv.len() > 30 && (self.hmm.is_none() || t % 600 == 60) {
             let x = &self.rv[self.rv.len().saturating_sub(600)..];
             let m = Hmm::fit(x, 60, self.hmm.as_ref());
-            self.reg = m.filter(x);
-            self.state = *self.reg.last().unwrap();
+            let all = m.filter(x);
+            self.state = *all.last().unwrap();
+            // What was said of the past stays as it was said, or alerts would look late or early beside it.
+            if self.hmm.is_none() {
+                self.reg = all;
+            } else if let Some(r) = self.reg.last_mut() {
+                *r = self.state;
+            }
             self.hmm = Some(m);
         }
         if first || t % 30 == 0 {
@@ -847,29 +1106,61 @@ impl Engine {
             let mv: Vec<f64> = m.windows(2).map(|w| (w[1] - w[0]).abs()).collect();
             let d = [1.0, 1.5, 2.0, 2.5, 3.0];
             let y: Vec<f64> = d.iter().map(|q| (mv.iter().filter(|v| **v >= q - 0.5).count() as f64 / mv.len() as f64 + 1e-5).ln()).collect();
-            self.k = (-slope(&d, &y).b).clamp(0.4, 4.0);
+            // Where the price hardly ever moves, a quote away from the best price is hardly ever reached.
+            let moves = mv.iter().filter(|v| **v >= 0.5).count();
+            self.k = if moves < 10 { 4.0 } else { (-slope(&d, &y).b).clamp(0.4, 4.0) };
         }
         if first || t % 120 == 80 {
             self.ridge();
         }
     }
 
-    /// Fused forecast of the mid move over the next 30 s. The last 30 s have no label yet.
+    /// Two forecasts of the mid move over the next 30 s: from all four signals, and from the balance of the book alone.
+    /// The last 30 s have no label yet.
     fn ridge(&mut self) {
         let n = self.f.len().min(3600);
         if n < 900 {
             return;
         }
-        let f: Vec<[f64; 4]> = self.f.iter().skip(self.f.len() - n).copied().collect();
+        let x: Vec<[f64; 4]> = self.f.iter().skip(self.f.len() - n).take(n - H).copied().collect();
         let m = self.h.mid.tail(n);
-        let x = &f[..n - H];
-        let y: Vec<f64> = (0..n - H).map(|i| m[i + H] - m[i]).collect();
-        let c = x.len() * 3 / 4;
-        let w0 = ridge4(&x[..c - H], &y[..c - H], 50.0);
-        let dot = |a: &[f64; 4], w: &[f64; 4]| (0..4).map(|i| a[i] * w[i]).sum::<f64>();
-        let e: f64 = x[c..].iter().zip(&y[c..]).map(|(a, v)| (v - dot(a, &w0)).powi(2)).sum();
-        self.fr2 = 1.0 - e / y[c..].iter().map(|v| v * v).sum::<f64>().max(1e-9);
-        self.w = ridge4(x, &y, 50.0);
+        let mut y: Vec<f64> = (0..n - H).map(|i| m[i + H] - m[i]).collect();
+        // One jump can outweigh an hour of ordinary moves, so the largest 1% count as the move just below them.
+        let size = sorted(&y.iter().map(|v| v.abs()).collect::<Vec<_>>());
+        self.clip = size[(0.99 * (size.len() - 1) as f64) as usize];
+        y.iter_mut().for_each(|v| *v = v.clamp(-self.clip, self.clip));
+        let (xy, xx) = x.iter().zip(&y).fold((0.0, 50.0), |(a, b), (f, v)| (a + f[3] * v, b + f[3] * f[3]));
+        self.w = [ridge4(&x, &y, 50.0), [0.0, 0.0, 0.0, xy / xx]];
+    }
+
+    /// The forecast from whichever fit has been closer so far. On recorded days the balance of the book alone did best, as
+    /// the other signals added more noise than they told. In the simulated market all four did.
+    fn fuse(&mut self, mid: f64, f: &[f64; 4]) -> f64 {
+        if self.said.is_empty() && self.w == [[0.0; 4]; 2] {
+            return 0.0;
+        }
+        if self.said.len() == H {
+            let (y, then) = ((mid - self.h.mid.back(H)).clamp(-self.clip, self.clip), self.said.pop_front().unwrap());
+            for (m, a) in self.miss.iter_mut().zip(then) {
+                *m += (y - a) * (y - a);
+            }
+            self.moves += y * y;
+            self.scored += 1;
+        }
+        let [all, one] = self.w.map(|w| (0..4).map(|i| w[i] * f[i]).sum::<f64>());
+        let alpha = [all, one][self.fit()];
+        self.said.push_back([all, one, alpha]);
+        alpha
+    }
+
+    /// Which fit the forecast uses: 0 for all four signals, 1 for the balance of the book alone.
+    pub fn fit(&self) -> usize {
+        (self.miss[0] >= self.miss[1]) as usize
+    }
+
+    /// Share of the 30-second moves that the forecasts have explained since the first of them.
+    pub fn explained(&self) -> f64 {
+        1.0 - self.miss[2] / self.moves.max(1e-9)
     }
 
     fn policy(&mut self, t: usize, mid: f64, alpha: f64) {
@@ -901,8 +1192,7 @@ impl Engine {
             self.tail = Some(Tail { es, var: v, se, hist, lo: -4.0 * sd, hi: 4.0 * sd, paths, q: qs });
         }
         let es = self.tail.as_ref().unwrap().es.max(1e-6);
-        let limit = |m: &Maker| (m.budget / es).clamp(0.0, 15.0 * (m.budget / 400.0).max(1.0));
-        self.cap = limit(&self.maker);
+        self.cap = self.maker.limit(es);
 
         // Bayes: what each fill was worth ten seconds later, before and after fees.
         while self.marked < self.mine.fills.len() && self.mine.fills[self.marked].t + MARK as f64 <= t as f64 {
@@ -915,28 +1205,11 @@ impl Engine {
         }
 
         let b = self.book.unwrap();
-        let calm = 1.0 - self.state[2];
-        let quote = |m: &Maker, q: f64| -> Quotes {
-            let gate = if m.gate { calm } else { 1.0 };
-            let lean = if m.forecast { gate * alpha } else { 0.0 };
-            let cap = m.lots.max((limit(m) / m.lots).floor() * m.lots);
-            let r = mid + lean - q / m.lots * m.gamma * var * 600.0;
-            let half = if m.gamma > 0.0 { (m.gamma / self.k).ln_1p() / m.gamma } else { 1.0 / self.k } + 0.5 * m.gamma * var * 60.0;
-            let bid = (r - half + 0.5).floor().min(b.pa - 1.0);
-            let ask = (r + half - 0.5).ceil().max(b.pb + 1.0);
-            let quiet = gate < 0.5;
-            Quotes {
-                r,
-                bid: (m.on && !(q >= cap || quiet && q >= 0.0)).then_some(bid),
-                ask: (m.on && !(q <= -cap || quiet && q <= 0.0)).then_some(ask),
-                half,
-                gate,
-                alpha,
-            }
-        };
-        let mine = quote(&self.maker, self.mine.q);
+        let v = View { b, alpha, var, k: self.k, es, calm: 1.0 - self.state[2] };
+        self.view = Some(v);
+        let mine = self.maker.quotes(self.mine.q, &v);
         let d = Maker::default();
-        let base = quote(&d, self.base.q);
+        let base = d.quotes(self.base.q, &v);
         self.mine.ask_for(t as f64, mine.bid, mine.ask, self.maker.lots);
         self.base.ask_for(t as f64, base.bid, base.ask, d.lots);
         self.quotes = mine;
@@ -946,7 +1219,8 @@ impl Engine {
             let vol: f64 = self.h.flow.tail(1200).iter().map(|v| v.abs()).sum();
             let x = ((0.10 * vol / 10.0).round_ties_even() * 10.0).max(20.0);
             let plan = schedule(x, PARENT, 40, var.sqrt(), 30.0 * self.kyle.b.max(1e-3), 2.0);
-            self.sale = Some(Sale { t0: t as f64, x, plan, done: 0, sold: 0.0, cash: 0.0, arrive: mid });
+            let expect = plan.cost + x * (0.5 * (b.pa - b.pb) + FEE_TAKE + self.fee_sell);
+            self.sale = Some(Sale { t0: t as f64, x, plan, done: 0, sold: 0.0, cash: 0.0, arrive: mid, expect });
         }
         let s = self.sale.as_mut().unwrap();
         while s.done < 40 && t as f64 >= s.t0 + s.done as f64 * s.plan.step {
@@ -989,10 +1263,8 @@ impl Engine {
             }
             let hit = r.on && self.past(&r);
             if hit && !self.spent(i) {
-                let (a, b, step) = r.metric.unit();
-                let dp = if step >= 1.0 { 0 } else if step >= 0.1 { 1 } else { 2 };
-                let val = |v: f64| format!("{}{a}{}{b}", if v < 0.0 { "−" } else { "" }, crate::fmt::num(v.abs(), dp));
-                let text = format!("{} is {}, {} your {} limit", r.metric.name(), val(self.metric(r.metric)), if r.above { "above" } else { "below" }, val(r.level));
+                let [is, limit] = r.metric.against(self.metric(r.metric), r.level);
+                let text = format!("{} is {is}, {} your {limit} limit", r.metric.name(), if r.above { "above" } else { "below" });
                 if self.waits(&r).is_some() {
                     if self.arms[i] == Arm::Ready {
                         self.owed.push((r, text));
@@ -1003,18 +1275,23 @@ impl Engine {
                 let done = match r.act {
                     Act::StopQuoting => {
                         self.maker.on = false;
-                        ". Quoting stopped"
+                        ". The maker was stopped"
                     }
-                    Act::Pause => {
+                    // Nobody can pause the real one.
+                    Act::Pause if !self.live => {
                         self.pause = true;
                         ". Market paused"
                     }
-                    _ => "",
+                    Act::Tell | Act::Pause => "",
+                    Act::Buy => ". It asked to buy",
+                    Act::Sell => ". It asked to sell",
+                    Act::Follow => ". It asked to trade the forecast",
+                    Act::Close => ". It asked to close your position",
                 };
                 if r.act.trades() {
                     self.fired.push(Fired { act: r.act, lots: r.lots, why: text.clone() });
                 }
-                self.note("Alert", text + done, Some(ALERTS.fetch_add(1, Relaxed) + 1));
+                self.note("Alert", text + done, Some(Alarm { id: ALERTS.fetch_add(1, Relaxed) + 1, act: r.act }));
             }
             self.arms[i] = match self.arms[i] {
                 _ if hit => Arm::Spent(self.now + 60),

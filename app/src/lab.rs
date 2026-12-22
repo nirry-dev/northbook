@@ -6,18 +6,56 @@
 //!
 //! Held-back years are only present for ideas that passed research. The others were never exported.
 
+use crate::fmt::num;
 use crate::math::*;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::Path;
 
+/// What recorded days say about a claim. It holds if it held in every recording and is false if it failed in every one, each
+/// time with less than one chance in a thousand of luck. Anything else is open.
+#[derive(Deserialize, Clone, Copy, PartialEq, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum Proof {
+    Holds,
+    False,
+    Open,
+}
+
+impl Proof {
+    pub const ALL: [Proof; 3] = [Proof::Holds, Proof::False, Proof::Open];
+    pub fn name(self) -> &'static str {
+        ["Holds", "False", "Not settled"][self as usize]
+    }
+}
+
+/// One recording: its result and the range around it.
+#[derive(Deserialize, Clone, Debug)]
+pub struct Seen {
+    pub name: String,
+    pub low: f64,
+    pub mean: f64,
+    pub high: f64,
+    pub verdict: Proof,
+}
+
 #[derive(Deserialize, Clone, Debug)]
 pub struct Claim {
     pub claim: String,
     pub result: String,
-    pub passed: bool,
-    /// Low, mean and high of the 90% range.
-    pub range: Option<[f64; 3]>,
+    pub verdict: Proof,
+    pub seen: Vec<Seen>,
+    /// What a range had to clear, or the two values it had to stay between.
+    pub marks: Vec<f64>,
+    pub unit: String,
+    pub digits: usize,
+}
+
+impl Claim {
+    /// A value of this claim's results, as in "0.15¢" or "$605".
+    pub fn show(&self, v: f64) -> String {
+        if self.unit == "$" { crate::fmt::usd(v, self.digits) } else { format!("{}{}", num(v, self.digits), self.unit) }
+    }
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -30,17 +68,74 @@ pub struct Section {
 #[derive(Deserialize, Clone, Debug)]
 pub struct Older {
     pub sharpe: f64,
-    pub passes: bool,
+    pub verdict: Proof,
+    /// The cost of a trade, as a share of it, at which nothing was left.
+    pub breakeven: f64,
+}
+
+/// How a claim or one of the desk's models did on recorded days, in a sentence.
+#[derive(Deserialize, Clone, Debug)]
+pub struct Tile {
+    pub verdict: Proof,
+    pub text: String,
+}
+
+/// Settings of the market maker that did best on some recorded days, and how they did on others.
+#[derive(Deserialize, Clone, Debug, Default)]
+pub struct Tuned {
+    pub gamma: f64,
+    pub lots: f64,
+    pub text: String,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Saved {
+    pub saved: f64,
+    pub low: f64,
+    pub high: f64,
+}
+
+/// What waiting for a better moment saved on recorded days, in cents a share.
+#[derive(Deserialize, Clone, Debug, Default)]
+pub struct Waiting {
+    /// The least and the most that it saved in one of the recordings.
+    pub all: [f64; 2],
+    pub number: usize,
+    /// At the best national prices.
+    pub funds: BTreeMap<String, Saved>,
+}
+
+impl Waiting {
+    pub fn says(&self, symbol: &str) -> String {
+        let one = match self.funds.get(symbol) {
+            Some(f) if f.low > 0.0 => format!(" For {symbol} it was {}.", num(f.saved, 2)),
+            Some(_) => format!(" For {symbol} it made no difference that luck couldn't explain."),
+            None => String::new(),
+        };
+        format!("On recorded days it saved {} to {} cents a share on average over {} funds.{one}", num(self.all[0], 2), num(self.all[1], 2), self.number)
+    }
 }
 
 #[derive(Deserialize, Clone, Debug, Default)]
 pub struct Real {
+    /// What it all comes to, in a few sentences.
+    pub answer: String,
     pub sections: Vec<Section>,
     /// How each daily idea did on prices from before the first study.
     pub ideas: BTreeMap<String, Older>,
     pub years: [String; 2],
-    /// What waiting for the forecast did on recorded days.
-    pub waiting: String,
+    /// The desk's ten models, in the order of their tiles.
+    pub tiles: Vec<Tile>,
+    pub tuned: Tuned,
+    pub waiting: Waiting,
+    pub beside: Beside,
+}
+
+/// What recorded days said about a choice, to show beside it.
+#[derive(Deserialize, Clone, Debug, Default)]
+pub struct Beside {
+    pub forecast: String,
+    pub options: String,
 }
 
 #[derive(Deserialize, Clone, Debug)]
