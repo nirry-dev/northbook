@@ -91,7 +91,7 @@ class FakeGateway:
         # How it is being difficult, and orders it has not acknowledged: see steer()
         self.mute, self.early, self.others, self.queue, self.kept, self.broken = set(), False, {}, [], [], False
         self.deaf = self.block = self.silent = self.frozen = False
-        self.late = self.cut = self.shy = self.slow = self.snap = 0
+        self.late = self.cut = self.shy = self.slow = self.snap = self.refuse = 0
         self.blind = {}                                  # until when a client's own open orders are missing from its list
 
     async def __aenter__(self):
@@ -241,7 +241,8 @@ class FakeGateway:
             if len(streams) >= 5:
                 return self._error(w, q.reqId, 10190, "Max number of tick-by-tick requests has been reached.")
             last = getattr(self, "_last_tbt", {})
-            if now - last.get(q.contract.conId, -1e9) < 15 * self.scale:
+            self.refuse -= 1
+            if self.refuse >= 0 or now - last.get(q.contract.conId, -1e9) < 15 * self.scale:
                 return self._error(w, q.reqId, 322, "One tick-by-tick request per instrument within 15 seconds")
             self._last_tbt = {**last, q.contract.conId: now}
             t = asyncio.ensure_future(self._stream(w, q))
@@ -346,6 +347,7 @@ class FakeGateway:
         late MS                               report fills and positions this long after the status that counts them
         slow MS                               say nothing about a new order for this long
         snap MS                               end a snapshot this long after it was asked for
+        refuse N                              turn down the next N requests for prices, as if they came too early
         deaf|block|silent|frozen on|off       ignore cancels, keep lists for later, acknowledge no order, send no quotes
         outage on|off|lost                    lose the connection to IBKR: say so, and the first three of those at once. Lost: it
                                               is back, and serves no prices that were asked for before
@@ -361,7 +363,7 @@ class FakeGateway:
         if what in ("fills", "early", "deaf", "block", "silent", "frozen"):
             setattr(self, what, a[0] == "on")
             self._answer()
-        elif what in ("late", "cut", "slow", "snap"):
+        elif what in ("late", "cut", "slow", "snap", "refuse"):
             setattr(self, what, int(a[0]))
         elif what == "outage":
             self.broken = self.deaf = self.block = self.silent = a[0] == "on"

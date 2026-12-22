@@ -9,10 +9,12 @@ use crate::orders::{Limits, Opt, Orders, Paper, Price, Route, Signal, State, Unt
 use crate::rules::VENUES;
 use crate::sim::{Book, Event, Shock, Sim};
 use crate::tape::{Tape, Tick};
-use ibapi::client::blocking::Client;
+use ibapi::client::blocking::{Client, Subscription};
 use ibapi::contracts::Contract;
-use ibapi::market_data::IgnoreSize;
+use ibapi::market_data::{IgnoreSize, realtime::TickLast};
+use ibapi::notices::TwsLink;
 use ibapi::subscriptions::SubscriptionItem;
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
@@ -705,27 +707,40 @@ fn stream(world: &Mutex<World>, port: u16, symbol: &str, stop: &AtomicBool, say:
     let mut quotes = client.tick_by_tick(&c).bid_ask(IgnoreSize::No).map_err(bad)?;
     let (t0, pace) = (Instant::now(), take(world).pace);
     let clock = || t0.elapsed().as_secs_f64() * pace;
-    let (mut trades, mut begun, mut heard, mut losses) = (None, None::<Instant>, Instant::now(), 0);
+    // Whether there were prices before, and whether a quote has come since they were last asked for.
+    let (mut up, mut proven) = (false, false);
+    let mut trades: Option<Subscription<TickLast>> = None;
+    let (mut heard, mut losses, vain) = (Instant::now(), 0, Cell::new(0));
+    // IBKR refuses a request that comes too early, as one can when TWS was slow with the last. It is made again.
+    let refused = |e: ibapi::Error, up: bool| {
+        vain.set(vain.get() + 1);
+        if up && vain.get() < 3 && client.is_connected() { Ok(()) } else { Err(bad(e)) }
+    };
     let lot = |v: f64| v / 100.0;
     while !stop.load(Relaxed) {
-        // After some outages IBKR no longer serves what was asked for before them, and says so.
-        let n = client.link_state().data_losses;
-        if n > losses && left().is_zero() {
-            asked(port, symbol);
-            quotes = client.tick_by_tick(&c).bid_ask(IgnoreSize::No).map_err(bad)?;
-            (trades, begun, losses) = (None, begun.map(|_| Instant::now()), n);
-            take(world).eng.say("IBKR", format!("{symbol} quotes were lost in an outage. Asked for them again"));
-        }
-        // Counted from when the first request reached IBKR. The first quote proves that it has.
-        if trades.is_none() && begun.is_some_and(|t| t.elapsed() > TURN) {
-            asked(port, symbol);
-            // The all_last stream adds derivatives, combinations and average prices, which are not trades at this price.
-            trades = Some(client.tick_by_tick(&c).last().map_err(bad)?);
+        let link = client.link_state();
+        if left().is_zero() && !matches!(link.tws, TwsLink::Lost { .. }) {
+            // After some outages IBKR no longer serves what was asked for before them, and says so.
+            if quotes.is_terminated() || link.data_losses > losses {
+                asked(port, symbol);
+                quotes = client.tick_by_tick(&c).bid_ask(IgnoreSize::No).map_err(bad)?;
+                (trades, proven, losses) = (None, false, link.data_losses);
+                take(world).eng.say("IBKR", format!("{symbol} quotes ended. Asked for them again"));
+            } else if proven && trades.as_ref().is_none_or(|t| t.is_terminated()) {
+                asked(port, symbol);
+                // The all_last stream adds derivatives, combinations and average prices, which are not trades at this price.
+                trades = Some(client.tick_by_tick(&c).last().map_err(bad)?);
+            }
         }
         let mut got = false;
-        let next_trade = |w: &mut World| -> Result<bool, String> {
+        let next_trade = |w: &mut World, up: bool| -> Result<bool, String> {
             let Some(item) = trades.as_ref().and_then(|s| s.try_next()) else { return Ok(false) };
-            if let SubscriptionItem::Data(t) = item.map_err(bad)? {
+            let item = match item {
+                Ok(i) => i,
+                Err(e) => return refused(e, up).map(|_| false),
+            };
+            if let SubscriptionItem::Data(t) = item {
+                vain.set(0);
                 (w.heard, w.orders.blind) = (Instant::now(), false);
                 if t.size > 0.0 && t.price > 0.0 {
                     w.eng.trade(clock(), 100.0 * t.price, lot(t.size));
@@ -741,30 +756,39 @@ fn stream(world: &Mutex<World>, port: u16, symbol: &str, stop: &AtomicBool, say:
             // A trade and the quote it leaves arrive on two channels. Any trade sent before a quote
             // is already waiting when that quote is, so trades go first.
             while let Some(item) = quotes.try_next() {
-                let item = item.map_err(bad)?;
-                if begun.is_some() {
-                    while next_trade(&mut w)? {}
-                }
+                while next_trade(&mut w, up)? {}
+                let item = match item {
+                    Ok(i) => i,
+                    Err(e) => {
+                        refused(e, up)?;
+                        break;
+                    }
+                };
                 if let SubscriptionItem::Data(q) = item {
                     if q.price_bid <= 0.0 || q.price_ask <= 0.0 {
                         continue;
                     }
                     let b = Book { pb: 100.0 * q.price_bid, qb: lot(q.size_bid), pa: 100.0 * q.price_ask, qa: lot(q.size_ask) };
-                    if begun.is_none() {
+                    if !proven {
+                        // The next request counts from when this one reached IBKR.
+                        asked(port, symbol);
+                        proven = true;
+                        vain.set(0);
+                    }
+                    if !up {
                         w.go_live(Source::Ib { symbol: symbol.into(), stand_in }, b.mid());
                         w.shut = shut();
                         debug_assert!(w.eng.fees_on_sale() == fee_sell(b.mid()));
                         w.clock0 = time_of_day() - clock();
                         w.eng.say("IBKR", format!("Receiving {symbol} quotes{}", if stand_in { " from the stand-in gateway" } else { "" }));
-                        begun = Some(Instant::now());
-                        asked(port, symbol);
+                        up = true;
                     }
                     w.quote(clock(), b);
                     got = true;
                 }
             }
-            if begun.is_some() {
-                while next_trade(&mut w)? {
+            if up {
+                while next_trade(&mut w, up)? {
                     got = true;
                 }
                 let secs = w.eng.now;
@@ -778,7 +802,7 @@ fn stream(world: &Mutex<World>, port: u16, symbol: &str, stop: &AtomicBool, say:
             wake();
         } else if !client.is_connected() {
             return Err(LOST.into());
-        } else if begun.is_none() && heard.elapsed() > Duration::from_secs(20) {
+        } else if !up && heard.elapsed() > Duration::from_secs(20) {
             return Err(format!("Connected, but no {symbol} quotes arrived. Check the market is open and the account has US market data"));
         }
         std::thread::sleep(Duration::from_millis(2));

@@ -2161,6 +2161,7 @@ fn prices_lost_in_an_outage_are_asked_for_again() {
     feed::take(&w).eng.set_rules(vec![stop]);
     until(&w, "word of it", |w| w.orders.alarm().is_some_and(|a| a.contains("but SPY can't be sold yet")));
     // IBKR is back, and serves nothing that was asked for before. The stop waits for a price from after the outage.
+    g.steer("refuse 1");
     g.steer("outage lost");
     g.steer("frozen off");
     until(&w, "the account", |w| w.orders.away().is_none());
@@ -2170,10 +2171,37 @@ fn prices_lost_in_an_outage_are_asked_for_again() {
         assert_eq!((w.eng.waits(&stop), w.orders.closing().len()), (Some("a new price"), 0));
         w.eng.now
     };
-    // It allows a new request for the same stock every 15 seconds.
-    until(&w, "flat", |w| w.orders.held.is_empty() && w.orders.closing().is_empty() && !w.orders.list.is_empty());
+    // It allows a new request for the same stock every 15 seconds, and turns the first one down.
+    within(&w, 45, "flat", |w| w.orders.held.is_empty() && w.orders.closing().is_empty() && !w.orders.list.is_empty());
     assert_eq!((sales(&w), feed::take(&w).orders.alarm()), (vec![(20.0, 20.0, State::Filled)], None));
     until(&w, "trades too", |w| w.eng.trades.back().is_some_and(|t| t.0 > (n + 15) as f64));
+}
+
+#[test]
+#[ignore]
+fn a_request_for_prices_that_is_turned_down_is_made_again() {
+    let g = Gateway::start(4944, &[]);
+    let w = desk(g.1, Route::Tell);
+    feed::spawn(w.clone(), || ());
+    g.steer("refuse 1");
+    within(&w, 45, "trades", |w| !w.eng.trades.is_empty());
+    assert_eq!(feed::take(&w).link, Link::Live);
+}
+
+#[test]
+#[ignore]
+fn prices_that_are_always_turned_down_are_given_up() {
+    let g = Gateway::start(4945, &[]);
+    let w = desk(g.1, Route::Send);
+    feed::spawn(w.clone(), || ());
+    feed::take(&w).eng.set_rules(vec![Rule { on: true, metric: Metric::Price, above: false, level: 1.0, act: Act::Close, lots: 1.0 }]);
+    g.steer("refuse 3");
+    let t = Instant::now();
+    within(&w, 60, "the end", |w| matches!(w.link, Link::Failed(_)));
+    assert!(t.elapsed().as_secs() > 40, "given up after {:?}", t.elapsed());
+    let w = feed::take(&w);
+    assert!(matches!(&w.link, Link::Failed(e) if e.starts_with("IBKR would not send SPY prices")), "{:?}", w.link);
+    assert!(w.orders.alarm().is_some_and(|a| a.starts_with("SPY prices stopped")), "{:?}", w.orders.alarm());
 }
 
 #[test]
