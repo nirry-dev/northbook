@@ -197,8 +197,11 @@ impl App {
                         Source::Sim if w.over => "Simulated market, closed".to_string(),
                         Source::Sim => "Simulated market".into(),
                         Source::Tape { symbol, day } => format!("{symbol}, recorded {}", crate::fmt::date(day)),
-                        Source::Ib { stand_in: true, .. } => "Stand-in gateway, simulated prices".into(),
-                        Source::Ib { symbol, .. } if w.link == feed::Link::Live => format!("{symbol} live from IBKR"),
+                        Source::Ib { stand_in: true, .. } if w.silence().is_none() => "Stand-in gateway, simulated prices".into(),
+                        Source::Ib { symbol, .. } if w.link == feed::Link::Live => match w.silence() {
+                            None => format!("{symbol} live from IBKR"),
+                            Some(s) => format!("{symbol} from IBKR, last price {} ago", if s < 120 { format!("{s} s") } else { format!("{} minutes", s / 60) }),
+                        },
                         Source::Ib { symbol, .. } => format!("{symbol}, IBKR connection lost"),
                     };
                     ui.label(dim(s));

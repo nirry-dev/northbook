@@ -28,9 +28,14 @@ pub fn value(m: Metric, v: f64) -> String {
 pub fn show(ui: &mut Ui, w: &mut World, s: &mut Alerts) {
     CentralPanel::no_frame().show(ui, |ui| {
         wide(ui, |ui| {
-            let n = w.eng.rules.iter().filter(|r| r.on).count();
-            ui.label(head(match n { 0 => "No alerts are on.".to_string(), 1 => "One alert is watching the market.".into(), n => format!("{n} alerts are watching the market.") }, 22.0));
+            let on = w.eng.rules.iter().filter(|r| r.on).count();
+            // The simulator and recorded days race through the half hour that the models need. Live prices can't.
+            let late = if w.src.live() { w.eng.rules.iter().filter(|r| r.on && !w.eng.awake(r)).count() } else { 0 };
+            ui.label(head(match on - late { 0 if late > 0 => "No alert is watching the market yet.".to_string(), 0 => "No alerts are on.".into(), 1 => "One alert is watching the market.".into(), n => format!("{n} alerts are watching the market.") }, 22.0));
             ui.label(dim("Each one fires once when its limit is crossed. It can fire again after the value has been back inside for a minute."));
+            if late > 0 {
+                ui.label(format!("{} until the models have seen half an hour of prices, {} from now.", if late == 1 { "One alert waits".into() } else { format!("{late} alerts wait") }, match w.minutes() { 1 => "a minute".into(), n => format!("about {n} minutes") }));
+            }
             if w.eng.rules.iter().any(|r| r.act.trades()) {
                 ui.label(dim(format!("Alerts that trade follow the Orders page, now set to: {}. Changing one switches it off, so tick it again when it's ready.", w.orders.route.name().to_lowercase())));
             }
@@ -45,13 +50,12 @@ pub fn show(ui: &mut Ui, w: &mut World, s: &mut Alerts) {
 
 fn rules(ui: &mut Ui, w: &mut World) {
     let (mut change, mut drop) = (None, None);
-    let ready = w.eng.ready();
     for (i, was) in w.eng.rules.clone().into_iter().enumerate() {
         let r = &mut was.clone();
         ui.push_id(i, |ui| {
             let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::hover());
             ui.painter().rect_filled(row, 6.0, PANEL);
-            let now = w.eng.metric(r.metric);
+            let (now, known) = (w.eng.metric(r.metric), w.eng.awake(&was));
             ui.scope_builder(UiBuilder::new().max_rect(row.shrink2(vec2(14.0, 5.0))).layout(Layout::left_to_right(Align::Center)), |ui| {
                 ui.checkbox(&mut r.on, "When").on_hover_text("Turn this alert on or off");
                 let old = r.metric;
@@ -61,11 +65,11 @@ fn rules(ui: &mut Ui, w: &mut World) {
                     }
                 });
                 if r.metric != old {
-                    r.level = if ready { (w.eng.metric(r.metric) / r.metric.unit().2).round() * r.metric.unit().2 } else { 0.0 };
+                    r.level = if w.eng.awake(r) { (w.eng.metric(r.metric) / r.metric.unit().2).round() * r.metric.unit().2 } else { 0.0 };
                 }
                 choose(ui, &mut r.above, &[(true, "goes above"), (false, "falls below")]);
                 let m = r.metric;
-                ui.add_sized([96.0, 30.0], DragValue::new(&mut r.level).speed(m.unit().2).custom_formatter(move |v, _| value(m, v)).custom_parser(|s| {
+                draft(ui, vec2(96.0, 30.0), "level", &mut r.level, |v| DragValue::new(v).speed(m.unit().2).custom_formatter(move |v, _| value(m, v)).custom_parser(|s| {
                     s.replace([',', '$', ' ', '%', '¢'], "").replace("shares", "").replace('−', "-").parse().ok()
                 }))
                 .on_hover_text("Drag, or click to type");
@@ -77,7 +81,7 @@ fn rules(ui: &mut Ui, w: &mut World) {
                 });
                 if r.act.trades() && r.act != Act::Close {
                     let (a, options) = (r.act, w.orders.with.options);
-                    ui.add_sized([96.0, 30.0], DragValue::new(&mut r.lots).speed(0.05).range(1.0..=100.0).custom_formatter(move |v, _| amount(a, options, v.round())).custom_parser(move |s| {
+                    draft(ui, vec2(96.0, 30.0), "lots", &mut r.lots, |v| DragValue::new(v).speed(0.05).range(1.0..=100.0).custom_formatter(move |v, _| amount(a, options, v.round())).custom_parser(move |s| {
                         let n: f64 = s.chars().filter(|c| c.is_ascii_digit() || *c == '.').collect::<String>().parse().ok()?;
                         Some((if options { n } else { n / 100.0 }).round().max(1.0))
                     }))
@@ -88,7 +92,9 @@ fn rules(ui: &mut Ui, w: &mut World) {
                     if ui.button("Remove").clicked() {
                         drop = Some(i);
                     }
-                    if ready {
+                    if !known && r.on && w.src.live() {
+                        ui.add(Label::new(dim("Waits for the models")).truncate());
+                    } else if known {
                         let hit = r.on && if r.above { now > r.level } else { now < r.level };
                         let more = match (hit, r.act.trades()) {
                             (true, true) if w.eng.spent(i) => ", past the limit. It waits for the next time",

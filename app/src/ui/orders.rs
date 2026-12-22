@@ -1,7 +1,7 @@
 //! What happens to a signal, what is waiting for the user's yes, and everything that was ordered.
 
 use super::Tab;
-use super::costs::number;
+use super::costs::{field, limit};
 use super::theme::*;
 use crate::daily::{self, Daily};
 use crate::engine::Act;
@@ -100,9 +100,13 @@ pub fn show(ui: &mut Ui, w: &mut World, s: &mut Page, port: u16, proof: &str) ->
         wide(ui, |ui| {
             let o = &w.orders;
             let n = o.list.iter().filter(|o| o.state == State::Waiting).count();
+            let out = o.closing().join(" and ");
             let text = match (n, o.route) {
                 (1, _) => "One order is waiting for you.".to_string(),
                 (2.., _) => format!("{n} orders are waiting for you."),
+                // A position on its way out is still sold when the loss limit stops everything else.
+                (_, Route::Tell) if !out.is_empty() => format!("Signals are written down. {out} is still being sold."),
+                (_, Route::Practice) if !out.is_empty() => format!("Signals trade inside this app only. {out} is still being sold."),
                 (_, Route::Tell) => "Signals are written down. Nothing is ordered.".into(),
                 (_, Route::Practice) => "Signals trade inside this app only.".into(),
                 (_, Route::Ask) => "Orders wait for your yes.".into(),
@@ -127,7 +131,10 @@ fn live(ui: &mut Ui, w: &mut World, proof: &str) -> Option<Tab> {
     let mut go = None;
     let o = &mut w.orders;
     ui.label("When a signal fires");
-    choose(ui, &mut o.route, &Route::ALL.map(|r| (r, r.name())));
+    let mut r = o.route;
+    if choose(ui, &mut r, &Route::ALL.map(|r| (r, r.name()))) {
+        o.choose(r);
+    }
     ui.label(small(o.route.what()));
     ui.add_space(4.0);
     ui.horizontal(|ui| {
@@ -201,7 +208,7 @@ fn daily(ui: &mut Ui, o: &mut Orders, s: &mut Page) {
             }
         });
         ui.label("with");
-        ui.add_sized([100.0, 30.0], DragValue::new(&mut s.capital).speed(50.0).range(500.0..=250_000.0).prefix("$").custom_formatter(|v, _| num(v, 0)).custom_parser(|s| s.replace([',', '$', ' '], "").parse().ok())).on_hover_text("Capital for this idea, in US dollars");
+        draft(ui, vec2(100.0, 30.0), "capital", &mut s.capital, |v| field(v, "$", 0, 50.0, 500.0..=250_000.0)).on_hover_text("Capital for this idea, in US dollars");
     });
     ui.label(small(&idea.verdict));
     let lines = d.lines(idea, s.capital, o);
@@ -295,7 +302,8 @@ fn record(ui: &mut Ui, o: &mut Orders) {
                 let meant = settled(ui, ("record", i), &q.key);
                 let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::hover());
                 let (what, name) = (if q.state == State::Filled || q.state == State::Practised && q.filled > 0.0 { format!("{} at {}", q.words(), usd(q.paid / q.filled, 2)) } else { sentence(q) }, q.state.name());
-                let note = if q.note.is_empty() { q.why.clone() } else { q.note.clone() };
+                let more = q.remarks();
+                let note = if more.is_empty() { q.why.clone() } else { more.clone() };
                 resp.widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("{what}. {name}. {note}")));
                 let (p, y) = (ui.painter(), r.center().y);
                 let d = day(q.at);
@@ -313,8 +321,8 @@ fn record(ui: &mut Ui, o: &mut Orders) {
                 let g = ui.painter().layout_job(job);
                 ui.painter().galley(pos2(x0, y - 0.5 * g.size().y), g, DIM);
                 let mut tip = q.why.clone();
-                if !q.note.is_empty() {
-                    tip += &format!("\n{}", q.note);
+                if !more.is_empty() {
+                    tip += &format!("\n{more}");
                 }
                 if q.fees > 0.0 {
                     tip += &format!("\nFees {}", usd(q.fees, 2));
@@ -370,14 +378,21 @@ fn account(ui: &mut Ui, o: &mut Orders, port: u16) {
             for s in o.closing() {
                 pair(ui, "Closing", s.into(), INK);
             }
-            if o.positions_in && o.held.is_empty() {
-                pair(ui, "Holding", "nothing".into(), INK);
-            }
-            for (name, h) in o.held.iter().take(12) {
-                pair(ui, name, format!("{} at {}", num(h.n, 0), usd(h.cost, 2)), INK);
-            }
-            if o.held.len() > 12 {
-                ui.label(small(format!("and {} more", o.held.len() - 12)));
+            if o.cut {
+                ui.label("TWS has lost its connection to IBKR. Nothing can be sent or cancelled until it is back.");
+            } else if !o.positions_in {
+                ui.label(small("Asking IBKR what the account holds."));
+            } else {
+                if o.held.is_empty() {
+                    pair(ui, "Holding", "nothing".into(), INK);
+                }
+                for (name, h) in o.held.iter().take(12) {
+                    // Right after a fill, IBKR's list and its report of the fill can disagree.
+                    pair(ui, name, if o.moved.contains_key(name) { "counting a trade".into() } else { format!("{} at {}", num(h.n, 0), usd(h.cost, 2)) }, INK);
+                }
+                if o.held.len() > 12 {
+                    ui.label(small(format!("and {} more", o.held.len() - 12)));
+                }
             }
         }
     }
@@ -386,12 +401,12 @@ fn account(ui: &mut Ui, o: &mut Orders, port: u16) {
     ui.label(small("Checked before anything is sent. Selling to get out of a position is always allowed."));
     ui.add_space(2.0);
     let l = &mut o.limits;
-    number(ui, "One order", &mut l.order, "$", 0, 50.0, 100.0..=crate::rules::MAX_NOTIONAL);
-    number(ui, "One stock or option", &mut l.position, "$", 0, 50.0, 100.0..=crate::rules::MAX_NOTIONAL);
+    limit(ui, "One order", &mut l.order, "$", 50.0, 100.0..=crate::rules::MAX_NOTIONAL);
+    limit(ui, "One stock or option", &mut l.position, "$", 50.0, 100.0..=crate::rules::MAX_NOTIONAL);
     let mut n = l.per_day as f64;
-    number(ui, "Orders a day", &mut n, "", 0, 0.2, 1.0..=200.0);
+    limit(ui, "Orders a day", &mut n, "", 0.2, 1.0..=200.0);
     l.per_day = n.round() as u32;
-    number(ui, "Stop after losing", &mut l.loss, "$", 0, 10.0, 10.0..=10_000.0);
+    limit(ui, "Stop after losing", &mut l.loss, "$", 10.0, 10.0..=10_000.0);
     ui.horizontal(|ui| {
         let t = ui.label("Account type");
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -404,7 +419,7 @@ fn account(ui: &mut Ui, o: &mut Orders, port: u16) {
     });
     ui.checkbox(&mut l.worth, "Skip trades that can't cover costs").on_hover_text("When an alert trades the forecast, compare it with the spread and fees of getting in and out");
     rule(ui);
-    let busy = o.route.paper() || o.open() > 0 || o.list.iter().any(|o| o.state == State::Waiting);
+    let busy = o.route.paper() || o.open() > 0 || !o.closing().is_empty() || o.list.iter().any(|o| matches!(o.state, State::Waiting | State::Pricing));
     let b = Button::new(RichText::new("Stop everything").font(strong(14.5))).stroke(Stroke::new(1.5, RED));
     let r = ui.add_enabled_ui(busy, |ui| ui.add_sized([RAIL - 34.0, 36.0], b)).inner;
     if r.on_hover_text("Cancel every open order and only write signals down").clicked() {

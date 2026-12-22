@@ -472,6 +472,8 @@ pub struct Engine {
     /// When each rule was last past its limit; none if it is ready to fire.
     tripped: Vec<Option<usize>>,
     alerts: u64,
+    /// Prices come as fast as the market makes them, so the models take half an hour to get ready.
+    pub live: bool,
     pub pause: bool,
     pub fired: Vec<Fired>,
     pub log: VecDeque<Note>,
@@ -488,7 +490,7 @@ impl Engine {
             fee_sell: fs, maker, mine: Shadow::new(fs), base: Shadow::new(fs), you: Account::default(), level: None, hawkes: None, hawkes_fit: (1.0, 0), garch: None, hmm: None,
             x: 0.0, p: 0.0, bars: vec![], sig: vec![], rv: vec![], reg: vec![], var: 0.0, state: [1.0, 0.0, 0.0], k: 1.5, w: [0.0; 4], fr2: 0.0, typical: 15.0,
             edge: Edge::sceptic(), raw: Edge::sceptic(), marked: 0, ew: 0.0, cap: 9.0, tail: None, sale: None, kyle: Slope::default(), kyle_xy: Default::default(),
-            ofi: Slope::default(), ofi_next: Slope::default(), ofi_xy: Default::default(), quotes: Quotes::default(), tripped: vec![None; rules.len()], rules, alerts: 0,
+            ofi: Slope::default(), ofi_next: Slope::default(), ofi_xy: Default::default(), quotes: Quotes::default(), tripped: vec![None; rules.len()], rules, alerts: 0, live: false,
             pause: false, fired: vec![], log: VecDeque::new(), signed: 0, rng: Mt::new(1),
         }
     }
@@ -521,14 +523,15 @@ impl Engine {
     }
 
     /// Edit one alert and leave the others as they are. One that trades is switched off by any change but its own
-    /// tick, so it cannot act half finished, and once ticked it waits for its limit to be crossed.
+    /// tick, so it cannot act half finished, and once ticked it waits for its limit to be crossed. If its value is not
+    /// known yet there is nothing to cross, so it fires as soon as that turns out to be past the limit.
     pub fn change_rule(&mut self, i: usize, r: Rule) {
         let old = std::mem::replace(&mut self.rules[i], r);
         if r.act.trades() {
             let ticked = r == Rule { on: true, ..old } && !old.on;
             self.rules[i].on = ticked;
             if ticked {
-                self.tripped[i] = Some(self.now.saturating_sub(60));
+                self.tripped[i] = self.awake(&r).then(|| self.now.saturating_sub(60));
             }
         } else if r.metric != old.metric || r.above != old.above {
             self.tripped[i] = None;
@@ -543,6 +546,13 @@ impl Engine {
     /// Prices of the same stock go on after a break, so alerts that had fired stay spent.
     pub fn resume(&mut self, old: &Engine) {
         self.tripped = old.tripped.iter().map(|t| t.map(|_| 0)).collect();
+    }
+
+    /// Whether an alert can be judged. Live prices, their spread and your own profit are known from the first quote on.
+    /// Everything else, and any trade on the forecast, needs the models. The simulator and recorded days race through
+    /// their first half hour, and nothing fires in it.
+    pub fn awake(&self, r: &Rule) -> bool {
+        self.ready() || self.live && self.book.is_some() && r.act != Act::Follow && matches!(r.metric, Metric::Price | Metric::Spread | Metric::YourPnl)
     }
 
     pub fn ready(&self) -> bool {
@@ -907,11 +917,11 @@ impl Engine {
     /// Fire each rule once when it becomes true. It re-arms after a minute back inside its limit, so a
     /// value hovering at the limit does not fire over and over.
     fn watch(&mut self) {
-        if !self.ready() {
-            return;
-        }
         for i in 0..self.rules.len() {
             let r = self.rules[i];
+            if !self.awake(&r) {
+                continue;
+            }
             let v = self.metric(r.metric);
             let hit = r.on && if r.above { v > r.level } else { v < r.level };
             if hit && self.tripped[i].is_none() {

@@ -2,12 +2,14 @@
 
 mod common;
 use common::*;
-use eframe::egui::{Key, Modifiers, ViewportCommand, ViewportEvent, ViewportId, vec2};
+use eframe::egui::accesskit::Role;
+use eframe::egui::{Event, Key, Modifiers, ViewportCommand, ViewportEvent, ViewportId, vec2};
 use egui_kittest::kittest::Queryable;
 use northbook::engine::{Act, Maker, Metric, Rule};
 use northbook::feed::{Link, Source};
 use northbook::orders::{Paper, Price, Route, Signal, State};
 use northbook::rules::Fx;
+use northbook::sim::Book;
 use northbook::ui::{Settings, Tab};
 
 const SIZE: [f32; 2] = [1440.0, 900.0];
@@ -564,6 +566,111 @@ fn editing_a_trading_alert_switches_it_off() {
     assert_eq!(below(&mut h, 0), (false, false));
     assert_eq!(below(&mut h, 1), (true, false));
     assert!(w!(h).orders.list.is_empty());
+}
+
+#[test]
+fn a_number_counts_once_it_is_finished() {
+    let mut h = open(SIZE, 1);
+    tab(&mut h, Tab::Orders);
+    asked(&mut h, &[]);
+    (w!(h).orders.route, w!(h).orders.pnl) = (Route::Send, Some(-120.0));
+    h.run_steps(3);
+    // The account is down $120. On the way from 250 to 500 stand 5 and 50, which would have stopped everything.
+    let loss = |h: &H| w!(h).orders.limits.loss;
+    let field = |h: &H| h.get_by_role_and_label(Role::SpinButton, "Stop after losing").rect().center();
+    let typed = |h: &mut H, end: &dyn Fn(&mut H), text: &str, was: f64| {
+        h.get_by_role_and_label(Role::SpinButton, "Stop after losing").click();
+        h.run_steps(3);
+        for c in text.chars() {
+            h.event(Event::Text(c.into()));
+            h.run_steps(1);
+            assert!(loss(h) == was && w!(h).orders.past().is_none(), "{c}: {}", loss(h));
+        }
+        end(h);
+        h.run_steps(3);
+    };
+    typed(&mut h, &|h| h.key_press(Key::Enter), "500", 250.0);
+    assert_eq!(loss(&h), 500.0);
+    typed(&mut h, &|h| h.key_press(Key::Tab), "300", 500.0);
+    assert_eq!(loss(&h), 300.0);
+    // Dragged down to the bottom and back up, it counts where it is let go.
+    let p = field(&h);
+    h.drag_at(p);
+    h.run_steps(1);
+    for dx in [-20.0, -300.0, -20.0, 12.0] {
+        h.hover_at(p + vec2(dx, 0.0));
+        h.run_steps(2);
+        assert_eq!(loss(&h), 300.0, "{dx}");
+    }
+    h.drop_at(p + vec2(12.0, 0.0));
+    h.run_steps(3);
+    assert!(loss(&h) > 120.0 && loss(&h) != 300.0, "{}", loss(&h));
+    // The same for the level of an alert that is on.
+    tab(&mut h, Tab::Alerts);
+    w!(h).eng.set_rules(vec![Rule { on: true, metric: Metric::Price, above: true, level: 900.0, act: Act::Tell, lots: 1.0 }]);
+    h.run_steps(3);
+    h.get_by_role(Role::SpinButton).click();
+    h.run_steps(3);
+    for c in "800".chars() {
+        h.event(Event::Text(c.into()));
+        h.run_steps(1);
+        assert_eq!(w!(h).eng.rules[0].level, 900.0);
+    }
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    assert!(w!(h).eng.rules[0].level == 800.0 && w!(h).eng.rules[0].on);
+}
+
+#[test]
+fn the_pages_say_what_is_not_watched_sent_or_certain() {
+    let mut h = open(SIZE, 1);
+    let says = |h: &H, s: &str| h.query_all_by(|n| [n.label(), n.value()].into_iter().flatten().any(|l| l == s)).count() > 0;
+    let price = Rule { on: true, metric: Metric::Price, above: false, level: 590.0, act: Act::Tell, lots: 1.0 };
+    let stress = Rule { metric: Metric::Stress, above: true, level: 60.0, ..price };
+    // In the first half hour of live prices an alert on the price works, and one on stress can't yet.
+    {
+        let mut w = w!(h);
+        w.go_live(Source::Ib { symbol: "SPY".into(), stand_in: false }, 60_000.0);
+        w.eng.set_rules(vec![stress]);
+        w.quote(0.0, Book { pb: 59_999.0, qb: 3.0, pa: 60_001.0, qa: 3.0 });
+    }
+    tab(&mut h, Tab::Alerts);
+    assert!(says(&h, "No alert is watching the market yet.") && says(&h, "Waits for the models"));
+    assert!(says(&h, "One alert waits until the models have seen half an hour of prices, about 32 minutes from now."));
+    w!(h).eng.set_rules(vec![stress, price]);
+    h.run_steps(3);
+    assert!(says(&h, "One alert is watching the market.") && says(&h, "Now $600.00") && says(&h, "SPY live from IBKR"));
+    // Prices that have stopped show their age.
+    w!(h).heard -= std::time::Duration::from_secs(45);
+    h.run_steps(3);
+    assert!(says(&h, "SPY from IBKR, last price 45 s ago"));
+    // The route is off, but a position is still being sold.
+    tab(&mut h, Tab::Orders);
+    asked(&mut h, &[]);
+    let (tx, _rx) = std::sync::mpsc::channel();
+    {
+        let mut w = w!(h);
+        let o = &mut w.orders;
+        o.held.insert("SPY".into(), northbook::orders::Held { symbol: "SPY".into(), opt: None, n: 100.0, cost: 600.0, id: 0 });
+        (o.route, o.send, o.pnl) = (Route::Send, Some(tx), Some(0.0));
+        o.close("SPY", "test", Price::Ibkr, 600.0, 600.01);
+        o.route = Route::Tell;
+    }
+    h.run_steps(3);
+    assert!(says(&h, "Signals are written down. SPY is still being sold."));
+    // Part of an order filled, and IBKR's list may not count it yet.
+    {
+        let mut w = w!(h);
+        let k = w.orders.list[0].key.clone();
+        w.orders.fill(&k, "e1", 40.0, 600.0);
+        w.orders.finish(&k, State::Cancelled, "Not filled within a minute");
+    }
+    h.run_steps(3);
+    assert!(says(&h, "Sell 100 SPY at $599.69 or more. Cancelled. 40 of 100 filled at $600.00. Not filled within a minute"));
+    assert!(says(&h, "counting a trade"));
+    w!(h).orders.link(true);
+    h.run_steps(3);
+    assert!(says(&h, "TWS has lost its connection to IBKR. Nothing can be sent or cancelled until it is back."));
 }
 
 /// Ask the window to close, and say what the app told the window to do about it.

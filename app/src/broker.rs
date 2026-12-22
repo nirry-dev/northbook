@@ -5,20 +5,20 @@
 //! one twice: after a lost connection it asks IBKR what happened and records the answer.
 //!
 //! Two threads share the connection. One looks contracts up, quotes options and sends orders, which can take
-//! seconds. The other listens and cancels, so a stop never waits for a lookup.
+//! seconds. The other listens, asks and cancels, and never waits for an answer, so a stop goes out at once.
 
-use crate::feed::{World, take};
+use crate::feed::{World, dial, take};
 use crate::fmt::{num, pct, usd};
 use crate::options;
-use crate::orders::{Cmd, Held, Opt, Order, Orders, Paper, Price, Route, State, now, what};
+use crate::orders::{Cmd, Held, News, Opt, Order, Orders, Paper, Route, SLOW, State, now, what};
 use crate::rules::VENUES;
-use ibapi::accounts::{Position, PositionUpdate};
-use ibapi::client::blocking::Client;
+use ibapi::accounts::{PnL, Position, PositionUpdate};
+use ibapi::client::blocking::{Client, Subscription};
 use ibapi::contracts::{Contract, ExpirationDate, OptionRight, SecurityType, TradingSession};
 use ibapi::market_data::MarketDataType;
 use ibapi::market_data::realtime::TickTypes;
-use ibapi::notices::Notice;
-use ibapi::orders::{Action, ExecutionFilter, Order as Ticket, OrderStatusKind, OrderType, OrderUpdate, Orders as Listed, TimeInForce};
+use ibapi::notices::{Notice, TwsLink};
+use ibapi::orders::{Action, ExecutionFilter, Executions, Order as Ticket, OrderStatusKind, OrderType, OrderUpdate, Orders as Listed, TimeInForce};
 use ibapi::subscriptions::SubscriptionItem;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
@@ -28,8 +28,11 @@ use time::PrimitiveDateTime;
 
 const CLIENT: i32 = 62;
 const LOST: &str = "The paper connection was lost. Check that TWS or IB Gateway is still running";
-/// How long IBKR may take over one lookup. TWS has been seen never to answer.
+/// How long IBKR may take over one question. TWS has been seen never to answer.
 const LOOKUP: Duration = Duration::from_secs(10);
+/// How long after a connection comes up TWS may still be without its own list of open orders. One was seen to send them
+/// 2 s after it restarted, and another had them when asked after 5 s.
+const SETTLED: Duration = Duration::from_secs(10);
 
 /// Connect the paper account. Orders wait until IBKR has listed its positions and today's profit.
 pub fn connect(world: Arc<Mutex<World>>, port: u16, wake: impl Fn() + Send + Sync + 'static) {
@@ -48,7 +51,7 @@ pub fn connect(world: Arc<Mutex<World>>, port: u16, wake: impl Fn() + Send + Syn
             let mine = tx.clone();
             if let Err(e) = run(&world, port, mine, &rx, &wake) {
                 // A newer connection has told this one to stop.
-                if !matches!(rx.try_recv(), Ok(Cmd::Stop)) {
+                if !rx.try_iter().any(|c| c == Cmd::Stop) {
                     let o = &mut take(&world).orders;
                     o.lost();
                     o.paper = Paper::Failed(e.clone());
@@ -108,7 +111,7 @@ struct Link<'a> {
 impl Link<'_> {
     fn look(&mut self, key: String, ask: &Contract) -> Result<&Listing, String> {
         if !self.known.contains_key(&key) {
-            let d = self.client.contract_details(ask).subscribe().and_then(|s| s.collect_to_end_within(LOOKUP)).map_err(|e| format!("IBKR could not look up {key}: {e}"))?;
+            let d = self.client.contract_details(ask).subscribe().and_then(|s| s.collect_to_end_within(LOOKUP)).map_err(|e| if matches!(e, ibapi::Error::Timeout) { SLOW.into() } else { format!("IBKR could not look up {key}: {e}") })?;
             let d = d.into_iter().next().ok_or_else(|| format!("IBKR has no {key} in US dollars"))?;
             if !["US/Eastern", "EST", "EST5EDT", "America/New_York"].contains(&d.time_zone_id.as_str()) {
                 return Err(format!("{key} trades in the {} time zone. Northbook follows US markets only", d.time_zone_id));
@@ -171,18 +174,7 @@ fn run(world: &Mutex<World>, port: u16, tx: Sender<Cmd>, rx: &Receiver<Cmd>, wak
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
     std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(3))
         .map_err(|_| format!("Nothing is listening on port {port}. Start TWS or IB Gateway, sign in to a paper account, turn on API connections and turn off Read-Only API"))?;
-    let mut tries = 0;
-    let client = loop {
-        match Client::connect(&addr.to_string(), CLIENT) {
-            Ok(c) => break c,
-            // The connection this one replaces may still be closing.
-            Err(_) if tries < 4 => {
-                tries += 1;
-                std::thread::sleep(Duration::from_millis(500));
-            }
-            Err(e) => return Err(format!("IBKR refused the connection: {e}")),
-        }
-    };
+    let client = dial(&addr.to_string(), CLIENT)?;
     let accounts = client.handshake_managed_accounts().to_vec();
     let Some(account) = accounts.first().cloned() else { return Err("IBKR named no account".into()) };
     if !accounts.iter().all(|a| a.starts_with("DU") || a.starts_with("DF")) {
@@ -210,34 +202,100 @@ fn run(world: &Mutex<World>, port: u16, tx: Sender<Cmd>, rx: &Receiver<Cmd>, wak
     })
 }
 
+/// A question to IBKR: which of our orders are open, and what has filled today. The answers come in their own time, so
+/// nothing waits for them. Orders IBKR has open are also reported like any other change, so here only their names count.
+struct Check {
+    /// Orders that must be over if neither answer names them, when TWS had time enough to be `sure`.
+    asked: Vec<String>,
+    sure: bool,
+    since: Instant,
+    open: Subscription<Listed>,
+    fills: Subscription<Executions>,
+    named: HashSet<String>,
+}
+
+impl Check {
+    fn new(client: &Client, world: &Mutex<World>, sure: bool) -> Result<Check, ibapi::Error> {
+        // Named before asking: an order sent after the question would be missing from the answer too.
+        let asked = take(world).orders.doubtful();
+        let (open, fills) = (client.open_orders()?, client.executions(ExecutionFilter { client_id: Some(CLIENT), ..Default::default() })?);
+        Ok(Check { asked, sure, since: Instant::now(), open, fills, named: HashSet::new() })
+    }
+
+    /// Take in what has come. True once both answers are complete.
+    fn read(&mut self, world: &Mutex<World>) -> Result<bool, ibapi::Error> {
+        while let Some(i) = self.open.try_next() {
+            if let SubscriptionItem::Data(Listed::OpenOrder(d)) = i? {
+                self.named.insert(d.order.order_ref);
+            }
+        }
+        while let Some(i) = self.fills.try_next() {
+            let o = &mut take(world).orders;
+            match i? {
+                SubscriptionItem::Data(Executions::ExecutionData(e)) => o.fill(&e.execution.order_ref, &e.execution.execution_id, e.execution.shares, e.execution.price),
+                SubscriptionItem::Data(Executions::CommissionAndFeesReport(c)) => o.fee(&c.execution_id, c.commission_and_fees),
+                _ => {}
+            }
+        }
+        Ok(self.open.is_terminated() && self.fills.is_terminated())
+    }
+}
+
+/// How often in a row IBKR has refused a question or left it unanswered, and when it may be asked again.
+struct Patience {
+    vain: u32,
+    after: Instant,
+}
+
+impl Patience {
+    fn lose(&mut self, client: &Client, e: Option<ibapi::Error>) -> Result<(), String> {
+        (self.vain, self.after) = (self.vain + 1, Instant::now() + Duration::from_secs(1));
+        match e {
+            _ if !client.is_connected() => Err(LOST.into()),
+            _ if self.vain <= 3 => Ok(()),
+            Some(e) => Err(format!("IBKR would not answer: {e}")),
+            None => Err("IBKR has stopped answering. Restart TWS or IB Gateway if it hangs, then connect again".into()),
+        }
+    }
+}
+
 /// Hear what IBKR says about orders, positions and profit, pass new orders on to `work`, and cancel.
 fn listen(client: &Client, world: &Mutex<World>, account: String, tx: Sender<Cmd>, rx: &Receiver<Cmd>, work: &Sender<Cmd>, wake: &dyn Fn()) -> Result<(), String> {
     let stand_in = account == "DUSTANDIN";
-    let oops = |e: ibapi::Error| if client.is_connected() { format!("IBKR would not answer: {e}") } else { LOST.into() };
     // Listen before asking, so nothing falls between the two.
-    let updates = client.order_update_stream().map_err(oops)?;
-    let mut positions = client.positions().map_err(oops)?;
-    // A list of positions being received, and when to ask for a new one.
-    let (mut fresh, mut again) = (Some(BTreeMap::new()), None::<Instant>);
-    let pnl = client.pnl(account.as_str()).subscribe().map_err(oops)?;
-    settle(client, world).map_err(oops)?;
+    let updates = client.order_update_stream().map_err(|e| format!("IBKR would not answer: {e}"))?;
     {
         let o = &mut take(world).orders;
         o.send = Some(tx);
         o.paper = Paper::Live { account: account.clone(), stand_in };
     }
-    wake();
-    let mut beat = Instant::now();
+    let mut up = Instant::now();
+    let mut patience = Patience { vain: 0, after: up };
+    // TWS's own connection to IBKR: whether it is lost, and how often it came back.
+    let mut state = None::<(bool, u64)>;
+    // What has been asked: today's profit, a check on the orders, whether one is complete, and when the next is due.
+    let (mut pnl, mut check, mut known, mut due) = (None::<(Instant, Subscription<PnL>)>, None::<Check>, false, None::<Instant>);
+    // The account's positions, and a list of them being received with the time it was asked for.
+    let (mut positions, mut list) = (None::<Subscription<PositionUpdate>>, None::<(Instant, BTreeMap<String, Held>)>);
+    let (mut beat, mut short, mut zero) = (up, 0, false);
     loop {
-        let mut got = false;
+        let (mut got, at) = (false, Instant::now());
+        let link = client.link_state();
+        let is = (matches!(link.tws, TwsLink::Lost { .. }), link.epoch);
+        if state != Some(is) {
+            take(world).orders.link(is.0);
+            (state, up, known, due, pnl, check, list) = (Some(is), at, false, Some(at), None, None, None);
+            got = true;
+        }
         loop {
             match rx.try_recv() {
                 Ok(Cmd::Stop) | Err(TryRecvError::Disconnected) => return Ok(()),
                 Ok(Cmd::Cancel(k)) => {
-                    let id = take(world).orders.find(&k).and_then(|o| o.id);
+                    let o = &mut take(world).orders;
                     // The answer comes on the update stream.
-                    if let Some(Err(e)) = id.map(|id| client.cancel_order(id)) {
-                        take(world).orders.set(&k, State::Unknown, format!("The cancel didn't reach IBKR: {e}"));
+                    let id = o.find(&k).and_then(|q| q.id).filter(|id| owner(o, *id).as_ref() == Some(&k));
+                    if let (Some(Err(_)), Some(q)) = (id.map(|id| client.cancel_order(id)), o.find(&k)) {
+                        q.asked = 0;
                     }
                 }
                 Ok(c) => { let _ = work.send(c); }
@@ -245,73 +303,123 @@ fn listen(client: &Client, world: &Mutex<World>, account: String, tx: Sender<Cmd
             }
             got = true;
         }
+        // Nothing is asked while TWS is cut off. It would refuse, or never answer.
+        if !is.0 && at >= patience.after {
+            let mut ask = || -> Result<(), ibapi::Error> {
+                if pnl.is_none() {
+                    pnl = Some((at, client.pnl(account.as_str()).subscribe()?));
+                    zero = false;
+                }
+                if check.is_none() && due.is_some_and(|t| at >= t) {
+                    check = Some(Check::new(client, world, up.elapsed() >= SETTLED)?);
+                    due = None;
+                }
+                // A fill and the position it leaves come in either order, so the whole list is asked for again after fills.
+                let old = { let o = &take(world).orders; !o.positions_in || o.stale() };
+                if known && list.is_none() && old {
+                    positions = None;
+                    positions = Some(client.positions()?);
+                    list = Some((at, BTreeMap::new()));
+                }
+                Ok(())
+            };
+            if let Err(e) = ask() {
+                patience.lose(client, Some(e))?;
+            }
+        }
+        let read = check.as_mut().map(|c| c.read(world));
+        // Whatever was sent before the end of those answers is here by now.
         while let Some(i) = updates.try_next() {
-            let mut w = take(world);
-            match i.map_err(oops)? {
-                SubscriptionItem::Data(u) => {
-                    if matches!(u, OrderUpdate::ExecutionData(_)) {
-                        again = Some(Instant::now() + Duration::from_millis(1500));
-                    }
-                    hear(&mut w.orders, u)
-                }
-                SubscriptionItem::Notice(n) => told(&mut w.orders, &n),
-                SubscriptionItem::Gap(_) => {
-                    drop(w);
-                    settle(client, world).map_err(oops)?;
-                    again = Some(Instant::now());
-                }
+            let o = &mut take(world).orders;
+            match i {
+                Ok(SubscriptionItem::Data(u)) => hear(o, u),
+                Ok(SubscriptionItem::Notice(n)) => told(o, &n, up.elapsed() >= SETTLED),
+                // It went and came back on its own. What happened in between is not known.
+                Ok(SubscriptionItem::Gap(_)) => return Err(LOST.into()),
+                Err(e) => return Err(if client.is_connected() { format!("IBKR would not answer: {e}") } else { LOST.into() }),
             }
             got = true;
         }
-        while let Some(i) = positions.try_next() {
+        let late = check.as_ref().is_some_and(|c| c.since.elapsed() > LOOKUP);
+        match read {
+            Some(Ok(true)) => {
+                let c = check.take().unwrap();
+                let o = &mut take(world).orders;
+                o.missing(&c.asked.into_iter().filter(|k| !c.named.contains(k)).collect::<Vec<_>>(), c.sure);
+                // Asked again until nothing is left to find out.
+                due = o.list.iter().any(|q| q.state == State::Unknown).then(|| (up + SETTLED).max(at + Duration::from_secs(2)));
+                (known, patience.vain, got) = (true, 0, true);
+            }
+            Some(Err(e)) => {
+                (check, due) = (None, Some(at));
+                patience.lose(client, Some(e))?;
+            }
+            Some(Ok(false)) if late => {
+                (check, due) = (None, Some(at));
+                patience.lose(client, None)?;
+            }
+            _ => {}
+        }
+        while let Some(i) = positions.as_ref().and_then(|p| p.try_next()) {
             let o = &mut take(world).orders;
-            match i.map_err(oops)? {
-                SubscriptionItem::Data(PositionUpdate::Position(p)) => {
+            match i {
+                Ok(SubscriptionItem::Data(PositionUpdate::Position(p))) => {
                     if let Some((name, h)) = held(&p, &account) {
-                        let to = fresh.as_mut().unwrap_or(&mut o.held);
+                        let to = list.as_mut().map_or(&mut o.held, |l| &mut l.1);
                         if h.n == 0.0 { to.remove(&name) } else { to.insert(name, h) };
                     }
                 }
-                SubscriptionItem::Data(PositionUpdate::End) => {
-                    if let Some(f) = fresh.take() {
-                        (o.held, o.positions_in) = (f, true);
-                        // A fill heard since the list was asked for may be missing from it.
-                        if again.is_none() {
-                            o.moved.clear();
-                        }
+                Ok(SubscriptionItem::Data(PositionUpdate::End)) => {
+                    if let Some((asked, l)) = list.take() {
+                        o.listed(l, asked);
+                        patience.vain = 0;
                     }
                 }
-                SubscriptionItem::Gap(_) => again = Some(Instant::now()),
-                _ => {}
+                Ok(_) => {}
+                Err(e) => {
+                    (positions, list, o.positions_in) = (None, None, false);
+                    patience.lose(client, Some(e))?;
+                }
             }
             got = true;
         }
-        while let Some(i) = pnl.try_next() {
-            if let SubscriptionItem::Data(p) = i.map_err(oops)? {
-                take(world).orders.pnl = p.daily_pnl;
-                got = true;
-            }
+        if list.as_ref().is_some_and(|l| l.0.elapsed() > LOOKUP) {
+            (positions, list) = (None, None);
+            patience.lose(client, None)?;
         }
-        // A fill and the position it leaves come in either order, so ask for the whole list after fills.
-        if again.is_some_and(|t| Instant::now() >= t) {
-            drop(positions);
-            positions = client.positions().map_err(oops)?;
-            (fresh, again) = (Some(BTreeMap::new()), None);
-        }
-        if beat.elapsed() > Duration::from_secs(1) {
-            beat = Instant::now();
-            let quiet = {
-                let o = &mut take(world).orders;
-                if let Some(p) = o.pnl.filter(|p| *p <= -o.limits.loss) {
-                    if o.route.paper() {
-                        o.halt(&format!("The paper account is down {} today, past your {} limit. Northbook stopped sending orders", usd(-p, 0), usd(o.limits.loss, 0)), true);
+        while let Some(i) = pnl.as_ref().and_then(|p| p.1.try_next()) {
+            match i {
+                // The first figures can be zeros with the real ones a second behind, so a zero has to last.
+                Ok(SubscriptionItem::Data(p)) => {
+                    zero = p.daily_pnl == Some(0.0);
+                    if !zero {
+                        take(world).orders.pnl = p.daily_pnl;
                     }
                 }
-                o.list.iter().any(|q| q.state == State::Sending && q.id.is_some() && now() - q.sent > 10)
-            };
-            if quiet {
-                settle(client, world).map_err(oops)?;
-                again = Some(Instant::now());
+                Ok(_) => {}
+                Err(e) => {
+                    pnl = None;
+                    patience.lose(client, Some(e))?;
+                }
+            }
+            got = true;
+        }
+        if zero && pnl.as_ref().is_some_and(|p| p.0.elapsed() > Duration::from_secs(3)) {
+            (zero, take(world).orders.pnl) = (false, Some(0.0));
+        }
+        if beat.elapsed() > Duration::from_secs(1) {
+            beat = at;
+            let o = &mut take(world).orders;
+            if let Some(loss) = o.past() {
+                o.halt(&format!("The paper account is down {} today, past your {} limit. Northbook stopped sending orders", usd(loss, 0), usd(o.limits.loss, 0)), true);
+            }
+            if !is.0 && o.list.iter().any(|q| q.unwanted && q.state.open() && q.asked == 0) {
+                o.insist();
+            }
+            // Fills that IBKR has counted usually arrive with the count. Ask for them when they don't.
+            short = if o.short() { short + 1 } else { 0 };
+            if matches!(short, 3 | 10 | 30) && check.is_none() {
+                due = Some(at);
             }
             got = true;
         }
@@ -343,87 +451,18 @@ fn held(p: &Position, account: &str) -> Option<(String, Held)> {
     Some((what(&symbol, opt.as_ref()), Held { symbol, opt, n, cost: cost / unit, id: c.contract_id }))
 }
 
-/// Ask IBKR which of our orders are open and which filled today, and write the answers down.
-fn settle(client: &Client, world: &Mutex<World>) -> Result<(), ibapi::Error> {
-    // Only these are judged by their absence. One sent after the question would be missing from the answer too.
-    let asked: HashSet<String> = take(world).orders.list.iter().filter(|q| q.state == State::Unknown || q.state == State::Sending && q.id.is_some() && now() - q.sent > 10).map(|q| q.key.clone()).collect();
-    let mut open = vec![];
-    for i in &client.open_orders()? {
-        if let SubscriptionItem::Data(Listed::OpenOrder(d)) = i? {
-            open.push((d.order.order_id, d.order.order_ref.clone(), d.order_state.status));
-        }
-    }
-    let mut fills = vec![];
-    for i in &client.executions(ExecutionFilter { client_id: Some(CLIENT), ..Default::default() })? {
-        fills.push(i?);
-    }
-    let o = &mut take(world).orders;
-    let (held, moved) = (o.held.clone(), o.moved.clone());
-    for f in fills {
-        if let SubscriptionItem::Data(f) = f {
-            match f {
-                ibapi::orders::Executions::ExecutionData(e) => o.fill(&e.execution.order_ref, &e.execution.execution_id, e.execution.shares, e.execution.price),
-                ibapi::orders::Executions::CommissionAndFeesReport(c) => o.fee(&c.execution_id, c.commission_and_fees),
-            }
-        }
-    }
-    // The next list of positions counts those fills.
-    (o.held, o.moved) = (held, moved);
-    let mut unwanted = vec![];
-    for (id, key, status) in &open {
-        if let Some(q) = o.find(key) {
-            q.id = Some(*id);
-            // IBKR has it open, whatever was written down here.
-            if !q.state.open() && q.state != State::Filled {
-                q.state = State::Unknown;
-            }
-            if q.unwanted {
-                q.note = "Cancelling: you asked while IBKR could not be reached".into();
-                unwanted.push(*id);
-            }
-        }
-        status_is(o, key, status.clone());
-    }
-    let today = crate::orders::day(now());
-    for q in o.list.iter().filter(|q| asked.contains(&q.key) && matches!(q.state, State::Unknown | State::Sending) && !open.iter().any(|x| x.1 == q.key)).cloned().collect::<Vec<Order>>() {
-        let part = if q.filled > 0.0 { format!(" after filling {} of {}", num(q.filled, 0), num(q.qty, 0)) } else { String::new() };
-        if crate::orders::day(q.sent) == today {
-            o.set(&q.key, State::Cancelled, format!("It is no longer open at IBKR{part}"));
-        } else {
-            o.set(&q.key, State::Expired, "It was for an earlier day. IBKR lists only today's fills, so check the account's history");
-        }
-    }
-    for id in unwanted {
-        // The answer comes on the update stream.
-        let _ = client.cancel_order(id)?;
-    }
-    Ok(())
-}
-
-/// Which order a message is about: ours by reference, else by number.
+/// Which order a number belongs to. The newest, should TWS have started counting again.
 fn owner(o: &Orders, id: i32) -> Option<String> {
     o.list.iter().rev().find(|q| q.id == Some(id)).map(|q| q.key.clone())
 }
 
-fn status_is(o: &mut Orders, key: &str, s: OrderStatusKind) {
-    let Some(q) = o.find(key) else { return };
-    let note = q.note.clone();
+fn news(s: &OrderStatusKind) -> Option<News> {
     match s {
-        // Executions say how much filled, so a finished order waits for them.
-        OrderStatusKind::Filled if q.filled >= q.qty => {}
-        OrderStatusKind::Filled => o.set(key, State::Filled, note),
-        OrderStatusKind::Cancelled | OrderStatusKind::ApiCancelled if q.state != State::Filled => {
-            let note = note.strip_prefix("Cancelling: ").map_or(note.clone(), |r| format!("{}{}", r[..1].to_uppercase(), &r[1..]));
-            o.set(key, State::Cancelled, note)
-        }
-        OrderStatusKind::Inactive if q.state != State::Filled => o.set(key, State::Refused, if note.is_empty() { "IBKR rejected it".into() } else { note }),
-        s if s.is_active() && q.state == State::Held => {
-            // The user pressed Transmit in TWS. Its minute starts now.
-            q.sent = now();
-            o.set(key, State::Working, "Sent from TWS")
-        }
-        s if s.is_active() && !matches!(q.state, State::Filled | State::Cancelled | State::Refused) => o.set(key, State::Working, note),
-        _ => {}
+        OrderStatusKind::Filled => Some(News::Filled),
+        OrderStatusKind::Cancelled | OrderStatusKind::ApiCancelled => Some(News::Cancelled),
+        OrderStatusKind::Inactive => Some(News::Rejected),
+        s if s.is_active() => Some(News::Open),
+        _ => None,
     }
 }
 
@@ -432,28 +471,35 @@ fn hear(o: &mut Orders, u: OrderUpdate) {
         OrderUpdate::ExecutionData(e) => o.fill(&e.execution.order_ref, &e.execution.execution_id, e.execution.shares, e.execution.price),
         OrderUpdate::CommissionAndFeesReport(c) => o.fee(&c.execution_id, c.commission_and_fees),
         OrderUpdate::OrderStatus(s) if s.client_id == CLIENT => {
-            if let Some(k) = owner(o, s.order_id) {
-                status_is(o, &k, s.status);
+            if let (Some(k), Some(n)) = (owner(o, s.order_id), news(&s.status)) {
+                o.heard(&k, n, s.filled, s.remaining);
             }
         }
-        OrderUpdate::OpenOrder(d) => status_is(o, &d.order.order_ref, d.order_state.status),
+        OrderUpdate::OpenOrder(d) => {
+            let k = &d.order.order_ref;
+            o.found(k, d.order.order_id, d.order.total_quantity, d.order.limit_price);
+            if let Some(n) = news(&d.order_state.status) {
+                o.heard(k, n, 0.0, 0.0);
+            }
+        }
         _ => {}
     }
 }
 
-/// An IBKR message about one order.
-fn told(o: &mut Orders, n: &Notice) {
+/// An IBKR message about one order. When `sure` is false TWS may just have started, without its own orders yet.
+fn told(o: &mut Orders, n: &Notice, sure: bool) {
     let Some(key) = n.request_id.and_then(|id| owner(o, id)) else { return };
-    let Some(state) = o.find(&key).map(|q| q.state) else { return };
+    let Some((state, unwanted)) = o.find(&key).map(|q| (q.state, q.unwanted)) else { return };
     let words = n.message.replace("Order rejected - reason:", "IBKR rejected it: ").replace("Order Message:", "").replace(['\n', '\r'], " ").trim().to_string();
     match n.code {
         202 | 161 => {}
-        10147 if state.open() => o.set(&key, State::Cancelled, "TWS no longer has it"),
+        10147 if state.open() && (sure || state != State::Unknown) => o.finish(&key, State::Cancelled, "TWS no longer has it"),
         10147 | 10148 => {}
-        399 | 404 | 2109 => o.set(&key, state, words),
+        399 | 404 | 2109 if !unwanted => o.set(&key, state, words),
         _ if n.is_warning() => {}
         // A rejection. Some come with no status at all.
-        _ if matches!(state, State::Sending | State::Working | State::Held | State::Refused) => o.set(&key, State::Refused, words),
+        _ if state.open() => o.finish(&key, State::Refused, words),
+        _ if state == State::Refused => o.set(&key, state, words),
         _ => {}
     }
 }
@@ -467,7 +513,7 @@ fn place(l: &mut Link, world: &Mutex<World>, key: &str, hold: bool) {
         let o = &mut take(world).orders;
         if let Some(q) = o.find(key).filter(waits) {
             q.sent = 0;
-            o.set(key, State::Refused, e);
+            if e == SLOW { o.slow(key) } else { o.set(key, State::Refused, e) }
         }
     }
 }
@@ -524,6 +570,7 @@ fn price(l: &mut Link, world: &Mutex<World>, key: &str) {
     match r {
         // Everything may have been stopped while IBKR was looking.
         _ if o.find(key).is_none_or(|q| q.state != State::Pricing) => {}
+        Err(e) if e == SLOW => o.slow(key),
         Err(e) => o.set(key, State::Refused, e),
         Ok(p) => {
             let q = o.find(key).unwrap();
@@ -552,20 +599,17 @@ struct Quote {
 }
 
 fn quote(l: &mut Link, world: &Mutex<World>, key: &str) -> Result<Quote, String> {
-    let (q, with, spot) = {
-        let w = &mut take(world);
-        let (with, spot) = (w.orders.with, w.eng.mid() / 100.0);
-        (w.orders.find(key).cloned().ok_or("It was removed")?, with, spot)
+    let (q, with) = {
+        let o = &mut take(world).orders;
+        let q = o.find(key).cloned().ok_or("It was removed")?;
+        if let Some(why) = o.foreign(q.price) {
+            return Err(why.into());
+        }
+        (q, o.with)
     };
-    let stand_in = matches!(take(world).orders.paper, Paper::Live { stand_in: true, .. });
-    match q.price {
-        Price::Simulated | Price::Recorded => return Err("Its price came from the simulator or a recorded day, so it can't go to an account. Connect live prices first".into()),
-        Price::StandIn if !stand_in => return Err("Its price came from the stand-in gateway, not from the market".into()),
-        _ => {}
-    }
     let opt = match q.opt.clone() {
         Some(o) => o,
-        None => l.choose(&q.symbol, spot, q.wants.unwrap_or(true), with.days, with.away)?,
+        None => l.choose(&q.symbol, q.spot, q.wants.unwrap_or(true), with.days, with.away)?,
     };
     let list = l.option(&q.symbol, &opt)?;
     if !session(&list.hours, new_york(now())).0 {

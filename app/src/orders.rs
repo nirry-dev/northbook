@@ -10,12 +10,17 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::mpsc::Sender;
+use std::time::{Duration, Instant};
 
 /// How long an order waits for a yes, and how long one that chases a quote may stay unfilled.
 pub const PATIENCE: i64 = 120;
 pub const CHASE: i64 = 60;
 /// How long IBKR may take to look something up, or to confirm a cancel, before nothing more waits for it.
 pub const ANSWER: i64 = 20;
+/// How long it may take to acknowledge an order. After that the order is taken back, whatever became of it.
+const ACKNOWLEDGE: i64 = 10;
+/// How far IBKR's list of positions may lag behind a fill.
+const LAG: Duration = Duration::from_millis(1500);
 /// How often what is held is offered again, at the new price, when a sale does not fill.
 const ROUNDS: u32 = 3;
 
@@ -220,14 +225,43 @@ pub struct Order {
     /// It is to be cancelled, whether or not IBKR has heard yet.
     #[serde(default)]
     pub unwanted: bool,
+    /// When IBKR was last asked to cancel it, and whether the user knows that it has not answered.
+    #[serde(default)]
+    pub asked: i64,
+    #[serde(default)]
+    pub late: bool,
+    /// How much IBKR says has filled. Its reports of those fills can come later, and only they are counted in `filled`.
+    #[serde(default)]
+    pub said: f64,
+    /// How much of that IBKR's list of positions includes.
+    #[serde(default)]
+    pub counted: f64,
+    /// The stock's price when the signal fired, to pick an option by.
+    #[serde(default)]
+    pub spot: f64,
 }
 
 impl Order {
     pub fn signed(&self) -> f64 {
         if self.buy { self.qty } else { -self.qty }
     }
-    pub fn left(&self) -> f64 {
-        self.qty - self.filled
+    /// How much of it may still change what is held: all that is left while it is open, and afterwards any fills that
+    /// IBKR has counted but not reported yet.
+    pub fn pending(&self) -> f64 {
+        (if self.state.open() { self.qty } else { self.said } - self.filled.max(self.counted)).max(0.0)
+    }
+    /// "40 of 100 filled at $20.00", when only a part has.
+    pub fn part(&self) -> Option<String> {
+        (self.filled > 0.0 && self.filled < self.qty - 1e-9).then(|| format!("{} of {} filled at {}", fmt::num(self.filled, 0), fmt::num(self.qty, 0), fmt::usd(self.paid / self.filled, 2)))
+    }
+    /// Everything there is to say about it, apart from why it was made.
+    pub fn remarks(&self) -> String {
+        let pulled = match self.unwanted && self.state.open() {
+            true if self.asked == 0 => Some("IBKR can't be reached, so Northbook asks again once it can"),
+            true if self.late => Some("IBKR hasn't confirmed it"),
+            _ => None,
+        };
+        [self.part().as_deref(), Some(self.note.as_str()).filter(|n| !n.is_empty()), pulled].into_iter().flatten().collect::<Vec<_>>().join(". ")
     }
     /// Shares a unit stands for.
     pub fn size(&self) -> f64 {
@@ -278,19 +312,42 @@ pub struct Held {
     pub id: i32,
 }
 
-/// A position on its way out. What was open on it is cancelled first. Once IBKR has answered, what is really
-/// held is sold, and sold again at the new price when a sale did not fill within its minute.
+/// A position that IBKR's list may have wrong still: what fills have changed since, and when it last heard of one, or of
+/// an order that ended and may have filled in part.
+#[derive(Clone, Debug)]
+pub struct Moved {
+    pub symbol: String,
+    pub n: f64,
+    pub at: Instant,
+}
+
+/// A position on its way out. Everything open on the stock is cancelled first. Once IBKR has answered, the shares
+/// and each option held on it are sold, each on its own, and again at the new price when a sale did not fill within
+/// its minute.
 #[derive(Clone, Debug)]
 struct Exit {
     symbol: String,
+    /// The position being sold, by `what()`, or none while IBKR is still cancelling.
+    what: Option<String>,
     why: String,
     price: Price,
-    /// The route it began with. A stop after losses changes the route, but not for this.
+    /// The route it began with, or the one the user has picked since. A stop after losses leaves this alone.
     route: Route,
     since: i64,
     rounds: u32,
-    /// The sales of the last round.
-    keys: Vec<String>,
+    /// Its latest sale.
+    key: Option<String>,
+    /// Why there will be no other after that one.
+    last: Option<String>,
+}
+
+/// What IBKR says has become of an order.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum News {
+    Open,
+    Filled,
+    Cancelled,
+    Rejected,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -323,7 +380,11 @@ pub struct Orders {
     pub positions_in: bool,
     /// What fills have added to `held` since IBKR last sent its whole list. The list may have counted them already,
     /// so until it is sent again what is really held lies between `held` with these and without them.
-    pub moved: BTreeMap<String, f64>,
+    pub moved: BTreeMap<String, Moved>,
+    /// TWS is there, but it has lost its own connection to IBKR.
+    pub cut: bool,
+    /// Everything was stopped since the market last looked, so signals that wait for a better moment are void.
+    pub stopped: bool,
     /// Today's profit in the paper account, from IBKR.
     pub pnl: Option<f64>,
     pub send: Option<Sender<Cmd>>,
@@ -348,6 +409,15 @@ pub fn day(at: i64) -> time::Date {
 }
 
 const UNSENT: &str = "Left unsent in TWS. If it is still there you can press Transmit";
+/// What an order says that IBKR took too long over. It never left, so a position on its way out is offered again.
+pub const SLOW: &str = "IBKR took too long to look it up, so it was not sent";
+const ELSEWHERE: &str = "Cancelled in TWS or by IBKR";
+
+/// The note on an order that is being cancelled, as it reads once that is done.
+fn done(note: &str) -> String {
+    let n = note.strip_prefix("Cancelling: ").unwrap_or(note);
+    n.chars().take(1).flat_map(char::to_uppercase).chain(n.chars().skip(1)).collect()
+}
 
 /// The dearest price a buyer may pay, or the cheapest a seller may take: the other side's quote and a little more.
 pub fn marketable(bid: f64, ask: f64, buy: bool) -> f64 {
@@ -376,23 +446,38 @@ impl Orders {
                 }
             }
         }
+        let (mut exits, mut held, mut over) = (vec![], vec![], vec![]);
         for o in &mut list {
-            if o.state == State::Held && day(o.sent) == day(now()) {
+            let under_way = o.closing && (o.state.open() && o.state != State::Held || matches!(o.state, State::Waiting | State::Pricing));
+            match o.state {
                 // IBKR never lists these, so asking it later would say nothing.
-                o.note = UNSENT.into();
-            } else if o.state == State::Sending && o.id.is_none() {
-                (o.state, o.note, o.sent) = (State::Cancelled, "Northbook closed before it was sent".into(), 0);
-            } else if o.state.open() {
-                (o.state, o.note) = (State::Unknown, "Northbook closed while this was open. Connect the paper account to see what happened".into());
-            } else if matches!(o.state, State::Waiting | State::Pricing) {
-                o.state = State::Expired;
+                State::Held if !o.unwanted => o.note = UNSENT.into(),
+                State::Held => {}
+                State::Sending if o.id.is_none() => (o.state, o.note, o.sent) = (State::Cancelled, "Northbook closed before it was sent".into(), 0),
+                s if s.open() && o.unwanted => o.state = State::Unknown,
+                s if s.open() => (o.state, o.note) = (State::Unknown, "Northbook closed while this was open. Connect the paper account to see what happened".into()),
+                State::Waiting | State::Pricing => (o.state, o.note) = (State::Expired, "Northbook closed before you answered".into()),
+                _ => {}
+            }
+            (o.asked, o.late) = (0, false);
+            if under_way && !o.state.open() {
+                over.push(o.clone());
+            }
+            if under_way {
+                held.push(o.symbol.clone());
+                exits.push(Exit { symbol: o.symbol.clone(), what: Some(o.what()), why: o.why.clone(), price: o.price, route, since: now(), rounds: ROUNDS, key: Some(o.key.clone()), last: Some("Northbook closed while it was being sold".into()) });
             }
         }
         // Sending without asking is switched on by hand each time the app opens.
         let route = if route == Route::Send { Route::Ask } else { route };
         let run = format!("{:x}", now() & 0xffffff);
-        let mut o = Orders { route, with: With::default(), limits: limits.tidy(), list, paper: Paper::Off, held: BTreeMap::new(), positions_in: false, moved: BTreeMap::new(), pnl: None, send: None, wish: None, alarm: None, file, exits: vec![], run, made: 0 };
+        let mut o = Orders { route, with: With::default(), limits: limits.tidy(), list, paper: Paper::Off, held: BTreeMap::new(), positions_in: false, moved: BTreeMap::new(), cut: false, stopped: false, pnl: None, send: None, wish: None, alarm: None, file, exits, run, made: 0 };
         o.trim(300);
+        // Written down, so that the next start does not bring these up again.
+        over.iter().for_each(|q| { o.save(q); });
+        for s in held {
+            o.warn(&format!("{s} may still be held. Northbook closed while it was being sold, so connect the paper account or look in TWS"));
+        }
         o
     }
 
@@ -400,7 +485,7 @@ impl Orders {
     fn trim(&mut self, keep: usize) {
         let (today, mut extra) = (day(now()), self.list.len().saturating_sub(keep));
         self.list.retain(|o| {
-            let needed = o.state.open() || matches!(o.state, State::Waiting | State::Pricing) || (o.sent > 0 && day(o.sent) == today);
+            let needed = o.state.open() || o.pending() > 0.0 || matches!(o.state, State::Waiting | State::Pricing) || (o.sent > 0 && day(o.sent) == today);
             let go = extra > 0 && !needed;
             extra -= usize::from(go);
             !go
@@ -442,7 +527,7 @@ impl Orders {
         self.made += 1;
         let o = Order {
             key: format!("NB-{}-{}", self.run, self.made), at: now(), symbol: s.symbol.clone(), buy: s.shares > 0.0, qty: s.shares.abs(), limit, why: s.why.clone(), price: s.price, basket, opt: None, wants: None, edge: s.edge, state,
-            note: String::new(), id: None, filled: 0.0, paid: 0.0, fees: 0.0, seen: vec![], sent: 0, closing: false, from: None, unwanted: false,
+            note: String::new(), id: None, filled: 0.0, paid: 0.0, fees: 0.0, seen: vec![], sent: 0, closing: false, from: None, unwanted: false, asked: 0, late: false, said: 0.0, counted: 0.0, spot: 0.5 * (s.bid + s.ask),
         };
         self.save(&o);
         let key = o.key.clone();
@@ -463,9 +548,9 @@ impl Orders {
         self.list.iter().filter(|o| o.key != key && o.sent > 0 && day(o.sent) == d).count() as u32
     }
 
-    /// What is held, what open orders may still buy, and what they may still sell, leaving out the order `but`.
+    /// What is held, what orders may still add to it, and what they may still take, leaving out the order `but`.
     fn stake(&self, what: &str, but: &str) -> (f64, f64, f64) {
-        let side = |buy: bool| self.list.iter().filter(|o| o.state.open() && o.buy == buy && o.key != but && o.what() == what).map(|o| o.left()).sum::<f64>();
+        let side = |buy: bool| self.list.iter().filter(|o| o.pending() > 0.0 && o.buy == buy && o.key != but && o.what() == what).map(|o| o.pending()).sum::<f64>();
         (self.held.get(what).map_or(0.0, |h| h.n), side(true), side(false))
     }
 
@@ -477,7 +562,7 @@ impl Orders {
 
     /// Positions on their way out.
     pub fn closing(&self) -> Vec<&str> {
-        self.exits.iter().map(|e| e.symbol.as_str()).collect()
+        self.exits.iter().map(|e| e.what.as_ref().unwrap_or(&e.symbol).as_str()).collect()
     }
 
     /// Say something the user should see at once, in front of what is there already.
@@ -489,23 +574,35 @@ impl Orders {
         });
     }
 
+    /// Why nothing can be sent to the account now, or none.
+    fn away(&self) -> Option<&'static str> {
+        match self.paper {
+            Paper::Live { .. } if self.cut => Some("TWS has lost its connection to IBKR"),
+            Paper::Live { .. } if !self.positions_in => Some("IBKR hasn't listed the account's positions yet. Try again in a moment"),
+            Paper::Live { .. } => None,
+            _ => Some("The paper account isn't connected"),
+        }
+    }
+
+    /// Why an order at such a price may not go to the account, or none.
+    pub fn foreign(&self, p: Price) -> Option<&'static str> {
+        let stand_in = matches!(self.paper, Paper::Live { stand_in: true, .. });
+        match p {
+            Price::Simulated => Some("Its price came from the simulator, so it can't go to an account. Connect live prices first"),
+            Price::Recorded => Some("Its price came from a recorded day, so it can't go to an account. Connect live prices first"),
+            Price::StandIn if !stand_in => Some("Its price came from the stand-in gateway, not from the market"),
+            Price::Ibkr if stand_in => Some("The account is the stand-in, but the price is real"),
+            _ => None,
+        }
+    }
+
     /// The first reason this order may not be sent, or none. Asked when it is made, and again as it leaves.
     pub fn refuse(&self, o: &Order) -> Option<String> {
         let l = &self.limits;
-        let (account, stand_in) = match &self.paper {
-            Paper::Live { account, stand_in } => (account, *stand_in),
-            _ => return Some("The paper account isn't connected".into()),
-        };
-        match o.price {
-            Price::Simulated => return Some("Its price came from the simulator, so it can't go to an account. Connect live prices first".into()),
-            Price::Recorded => return Some("Its price came from a recorded day, so it can't go to an account. Connect live prices first".into()),
-            Price::StandIn if !stand_in => return Some("Its price came from the stand-in gateway, not from the market".into()),
-            Price::Ibkr if stand_in => return Some("The account is the stand-in, but the price is real".into()),
-            _ => {}
+        if let Some(why) = self.away().or(self.foreign(o.price)) {
+            return Some(why.into());
         }
-        if !self.positions_in {
-            return Some("IBKR hasn't listed the account's positions yet. Try again in a moment".into());
-        }
+        let Paper::Live { account, .. } = &self.paper else { return None };
         if !o.closing && self.exits.iter().any(|e| e.symbol == o.symbol) {
             return Some(format!("{} is being closed", o.symbol));
         }
@@ -513,7 +610,7 @@ impl Orders {
         if o.from.is_some_and(|f| (held + buying - selling - f).abs() > 1e-6) {
             return Some(format!("What you hold of {} has changed since this was prepared. Prepare the orders again", o.symbol));
         }
-        let other = held - self.moved.get(&o.what()).copied().unwrap_or(0.0);
+        let other = held - self.moved.get(&o.what()).map_or(0.0, |m| m.n);
         let (low, high) = (held.min(other), held.max(other));
         // What there is to get out of, less what is on its way out. An open buy may never fill, so it is not something to sell.
         let own = if low > 0.0 { (low - selling).max(0.0) } else if high < 0.0 { (high + buying).min(0.0) } else { 0.0 };
@@ -647,9 +744,9 @@ impl Orders {
         }
     }
 
-    /// The route an order follows. One that closes a position keeps the route it began with.
+    /// The route an order follows. One that closes a position has a route of its own.
     pub fn route_of(&self, o: &Order) -> Route {
-        self.exits.iter().find(|e| o.closing && e.symbol == o.symbol).map_or(self.route, |e| e.route)
+        self.exits.iter().find(|e| e.key.as_ref() == Some(&o.key)).map_or(self.route, |e| e.route)
     }
 
     /// Check a new order, then ask, or send it on.
@@ -663,6 +760,12 @@ impl Orders {
         }
     }
 
+    /// The user picks another route. Positions on their way out follow it from their next sale on.
+    pub fn choose(&mut self, route: Route) {
+        self.route = route;
+        self.exits.iter_mut().for_each(|e| e.route = route);
+    }
+
     /// Get out of everything held on `symbol`, options included.
     pub fn close(&mut self, symbol: &str, why: &str, price: Price, bid: f64, ask: f64) {
         let s = Signal { symbol: symbol.into(), shares: 0.0, why: why.into(), price, bid, ask, edge: None };
@@ -671,12 +774,18 @@ impl Orders {
             self.take(&Signal { shares: -n, ..s }, false);
             return;
         }
-        if !matches!(self.paper, Paper::Live { .. }) || !self.positions_in {
-            self.remark(&s, State::Refused, "The paper account isn't connected, so Northbook can't see what you hold");
-            self.warn(&format!("{symbol} was not closed, because the paper account isn't connected"));
+        // Asked before anything is cancelled for it. What happens at invented prices is no reason to worry about the account.
+        let real = !matches!(price, Price::Simulated | Price::Recorded);
+        if let Some(no) = self.away().filter(|_| real).or(self.foreign(price)) {
+            self.remark(&s, State::Refused, no);
+            if real {
+                self.warn(&format!("{symbol} was not closed. {no}"));
+            }
             return;
         }
-        if self.list.iter().any(|o| o.symbol == symbol && o.closing && o.state.open()) {
+        // A sale that lies unsent in TWS is replaced by one at the price now.
+        let busy = |e: &Exit| e.symbol == symbol && e.last.is_none() && e.route.paper() && self.list.iter().any(|o| Some(&o.key) == e.key.as_ref() && o.state.open() && o.state != State::Held);
+        if self.exits.iter().any(|e| busy(e)) {
             self.remark(&s, State::Skipped, "It is already being closed");
             return;
         }
@@ -688,80 +797,110 @@ impl Orders {
             }
         }
         self.exits.retain(|e| e.symbol != symbol);
-        self.exits.push(Exit { symbol: symbol.into(), why: why.into(), price, route: self.route, since: now(), rounds: 0, keys: vec![] });
-        self.carry_on(symbol, bid, ask);
+        self.exits.push(Exit { symbol: symbol.into(), what: None, why: why.into(), price, route: self.route, since: now(), rounds: 0, key: None, last: None });
+        self.carry_on(symbol, price, bid, ask);
     }
 
     /// Write down a signal that led to no order.
-    fn remark(&mut self, s: &Signal, state: State, note: &str) {
+    pub fn remark(&mut self, s: &Signal, state: State, note: &str) {
         let k = self.add(s, 0.0, state, None);
         self.set(&k, state, note);
     }
 
-    /// Go on closing a position, at the quote now. Called whenever the market moves.
-    pub fn carry_on(&mut self, symbol: &str, bid: f64, ask: f64) {
-        while self.step(symbol, bid, ask) {}
+    /// Go on closing a position, at the quote now. Called whenever the market moves. A sale is only ever priced where the
+    /// one before it was: a recorded day of the same stock says nothing about its price today.
+    pub fn carry_on(&mut self, symbol: &str, price: Price, bid: f64, ask: f64) {
+        let mut n = 0;
+        while let Some(e) = self.exits.get(n).cloned() {
+            if e.symbol != symbol || e.price != price || !self.step(n, e, bid, ask) {
+                n += 1;
+            }
+        }
     }
 
-    /// One step of that. True when the next can follow at once.
-    fn step(&mut self, symbol: &str, bid: f64, ask: f64) -> bool {
-        let Some(e) = self.exits.iter().find(|e| e.symbol == symbol).cloned() else { return false };
-        let mine = |s: State| self.list.iter().find(|o| o.state == s && e.keys.contains(&o.key));
-        // Once its orders are in TWS, or were refused, the user decides there.
-        if e.route == Route::Hold && e.rounds > 0 {
-            if [State::Pricing, State::Waiting, State::Sending].into_iter().any(|s| mine(s).is_some()) {
+    /// One step for the exit at `n`. True when something may follow at once.
+    fn step(&mut self, n: usize, e: Exit, bid: f64, ask: f64) -> bool {
+        let s = Signal { symbol: e.symbol.clone(), shares: 0.0, why: e.why.clone(), price: e.price, bid, ask, edge: None };
+        let Some(what) = e.what.clone() else {
+            if !self.quiet(&e.symbol, None) {
                 return false;
             }
-            let failed = mine(State::Refused).map(|o| o.note.clone());
-            self.exits.retain(|x| x.symbol != symbol);
-            if let Some(why) = failed {
-                self.warn(&format!("{symbol} is still held. {why}"));
+            // Nothing is open, so what is held now is what there is to sell.
+            self.exits.remove(n);
+            let all: Vec<_> = self.held.iter().filter(|(_, h)| h.symbol == e.symbol && h.n.trunc() != 0.0).map(|(k, _)| k.clone()).collect();
+            if all.is_empty() {
+                match self.bit(&e.symbol) {
+                    Some(b) => self.warn(&b),
+                    None => self.remark(&s, State::Skipped, "There is no position to close"),
+                }
             }
-            return false;
-        }
-        if !self.quiet(symbol) {
-            return false;
-        }
-        // Nothing is open, so what is held now is what there is to sell. The API takes whole shares only.
-        let left: Vec<_> = self.held.values().filter(|h| h.symbol == symbol && h.n.trunc() != 0.0).map(|h| (h.opt.clone(), h.n.trunc())).collect();
-        // Cancelled, but not by us.
-        let cut = self.list.iter().find(|o| o.state == State::Cancelled && !o.unwanted && e.keys.contains(&o.key)).map(|o| if o.note.is_empty() { "Its sale was cancelled in TWS or by IBKR".into() } else { o.note.clone() });
-        let failed = mine(State::Refused).map(|o| o.note.clone()).or(cut).or((e.rounds >= ROUNDS).then(|| format!("It did not sell in {ROUNDS} tries"))).filter(|_| !left.is_empty());
-        // Skipped or left to expire: the user's own choice.
-        if left.is_empty() || failed.is_some() || mine(State::Skipped).is_some() || mine(State::Expired).is_some() {
-            let bit = self.held.get(symbol).map_or(0.0, |h| h.n.fract().abs());
-            self.exits.retain(|x| x.symbol != symbol);
-            if let Some(why) = failed {
-                self.warn(&format!("{symbol} is still held. {why}"));
-            } else if left.is_empty() && bit > 1e-6 {
-                self.warn(&format!("{} of a share of {symbol} is still held. IBKR takes only whole shares from other programs, so sell it in TWS", fmt::num(bit, 4)));
-            } else if e.rounds == 0 {
-                self.remark(&Signal { symbol: symbol.into(), shares: 0.0, why: e.why, price: e.price, bid, ask, edge: None }, State::Skipped, "There is no position to close");
+            for what in all {
+                self.exits.push(Exit { what: Some(what), since: now(), ..e.clone() });
             }
+            return true;
+        };
+        if let Some(say) = self.over(&e) {
+            self.exits.remove(n);
+            say.iter().for_each(|t| self.warn(t));
+            return true;
+        }
+        if !self.quiet(&e.symbol, Some(&what)) {
             return false;
         }
-        let mut keys = vec![];
-        for (opt, n) in left {
-            let s = Signal { symbol: symbol.into(), shares: -n, why: e.why.clone(), price: e.price, bid, ask, edge: None };
-            let (limit, state) = if opt.is_some() { (0.0, State::Pricing) } else { (marketable(bid, ask, n < 0.0), State::Waiting) };
-            let k = self.add(&s, limit, state, None);
-            let o = self.find(&k).unwrap();
-            (o.opt, o.closing) = (opt, true);
-            let o = o.clone();
-            self.save(&o);
-            keys.push(k);
-        }
-        let x = self.exits.iter_mut().find(|x| x.symbol == symbol).unwrap();
-        (x.keys, x.rounds, x.since) = (keys.clone(), e.rounds + 1, now());
-        for k in &keys {
-            if self.find(k).is_some_and(|o| o.state == State::Pricing) { self.quote(k) } else { self.route_on(k) }
-        }
+        // The API takes whole shares only.
+        let (opt, left) = (self.held[&what].opt.clone(), self.held[&what].n.trunc());
+        let (limit, state) = if opt.is_some() { (0.0, State::Pricing) } else { (marketable(bid, ask, left < 0.0), State::Waiting) };
+        let k = self.add(&Signal { shares: -left, ..s }, limit, state, None);
+        let o = self.find(&k).unwrap();
+        (o.opt, o.closing) = (opt, true);
+        let o = o.clone();
+        self.save(&o);
+        let x = &mut self.exits[n];
+        (x.key, x.rounds, x.since) = (Some(k.clone()), e.rounds + 1, now());
+        if state == State::Pricing { self.quote(&k) } else { self.route_on(&k) }
         true
     }
 
-    /// Whether what is held of `symbol` is certain: nothing open, nothing on its way, and IBKR's list counts every fill.
-    fn quiet(&self, symbol: &str) -> bool {
-        self.moved.is_empty() && !self.list.iter().any(|o| o.symbol == symbol && (o.state.open() || o.closing && matches!(o.state, State::Waiting | State::Pricing)))
+    /// Part of a share that is still held and can't be sold from here.
+    fn bit(&self, symbol: &str) -> Option<String> {
+        let b = self.held.get(symbol).map_or(0.0, |h| h.n.fract().abs());
+        (b > 1e-6).then(|| format!("{} of a share of {symbol} is still held. IBKR takes only whole shares from other programs, so sell it in TWS", fmt::num(b, 4)))
+    }
+
+    /// Whether a position on its way out will see no more sales, and what the user has to know then.
+    fn over(&self, e: &Exit) -> Option<Option<String>> {
+        let what = e.what.as_ref()?;
+        let sale = e.key.as_ref().and_then(|k| self.list.iter().rev().find(|o| o.key == *k));
+        // Unsent in TWS, where the user goes on with it.
+        if sale.is_some_and(|o| o.state == State::Held) {
+            return Some(None);
+        }
+        if !self.quiet(&e.symbol, Some(what)) {
+            return None;
+        }
+        if self.held.get(what).is_none_or(|h| h.n.trunc() == 0.0) {
+            return Some(self.bit(what));
+        }
+        let ended = sale.and_then(|o| match o.state {
+            State::Refused | State::Expired => Some(o.note.clone()),
+            State::Cancelled if !o.unwanted && e.last.is_none() => Some(if o.note.is_empty() || o.note == ELSEWHERE { "Its sale was cancelled in TWS or by IBKR".into() } else { o.note.clone() }),
+            _ => None,
+        });
+        // Skipped: the user's own word.
+        if sale.is_some_and(|o| o.state == State::Skipped) {
+            return Some(None);
+        }
+        let why = ended.or(e.last.clone()).or((!e.route.paper()).then(|| "You changed the route while it was being sold".into())).or((e.rounds >= ROUNDS).then(|| format!("It did not sell in {ROUNDS} tries")))?;
+        Some(Some(format!("{what} is still held. {why}")))
+    }
+
+    /// Whether what is held of `symbol`, or of one position in it, is certain: nothing open, nothing on its way, every
+    /// fill reported, and IBKR's list counts them all.
+    fn quiet(&self, symbol: &str, what: Option<&str>) -> bool {
+        let same = |s: &str, w: &str| s == symbol && what.is_none_or(|x| x == w);
+        self.positions_in
+            && !self.moved.iter().any(|(w, m)| same(&m.symbol, w))
+            && !self.list.iter().any(|o| (o.state.open() || o.pending() > 0.0 || o.closing && matches!(o.state, State::Waiting | State::Pricing)) && same(&o.symbol, &o.what()))
     }
 
     /// Time passing: orders nobody answered expire, and chasing orders that did not fill are pulled.
@@ -770,56 +909,106 @@ impl Orders {
             State::Waiting if o.basket.is_none() && at - o.at > PATIENCE => Some((State::Expired, "Two minutes passed, so the price is out of date")),
             State::Pricing if at - o.at > PATIENCE => Some((State::Expired, "IBKR took too long to quote it")),
             // The broker thread numbers an order as it sends it, so one without a number has not left.
-            State::Sending if o.id.is_none() && at - o.sent > ANSWER => Some((State::Cancelled, "IBKR took too long to look it up, so it was not sent")),
+            State::Sending if o.id.is_none() && at - o.sent > if o.basket.is_some() { PATIENCE } else { ANSWER } => Some((State::Cancelled, SLOW)),
             State::Held if day(o.sent) != day(at) => Some((State::Expired, "It was left unsent. TWS drops it when the day ends")),
             _ => None,
         };
         for (k, (state, why)) in self.list.iter().filter_map(|o| Some((o.key.clone(), late(o)?))).collect::<Vec<_>>() {
-            if state == State::Cancelled {
-                self.find(&k).unwrap().sent = 0;
-            }
-            self.set(&k, state, why);
+            if state == State::Cancelled { self.slow(&k) } else { self.set(&k, state, why) }
         }
-        for k in self.list.iter().filter(|o| o.state == State::Working && o.basket.is_none() && at - o.sent > CHASE && !o.unwanted).map(|o| o.key.clone()).collect::<Vec<_>>() {
-            self.pull(&k, "Cancelling: not filled within a minute");
+        let mut n = 0;
+        for o in self.list.iter_mut().filter(|o| o.unwanted && !o.late && o.state.open() && o.asked > 0 && at - o.asked > ANSWER) {
+            o.late = true;
+            n += 1;
         }
-        for e in self.exits.iter().filter(|e| at - e.since > if e.rounds == 0 { ANSWER } else { PATIENCE + CHASE + ANSWER }).cloned().collect::<Vec<_>>() {
-            self.exits.retain(|x| x.symbol != e.symbol);
-            if !self.quiet(&e.symbol) {
-                self.warn(&format!("{} may still be held. IBKR did not confirm what happened to an order in time, so look in TWS", e.symbol));
-            } else if self.held.values().any(|h| h.symbol == e.symbol) {
-                // Its price is no longer followed, so nothing has gone on with it.
-                self.warn(&format!("{} is still held. Its sale stopped when Northbook lost its price", e.symbol));
+        match n {
+            0 => {}
+            1 => self.warn("IBKR hasn't confirmed that an order was cancelled. It may still be open, so look in TWS"),
+            n => self.warn(&format!("IBKR hasn't confirmed that {n} orders were cancelled. They may still be open, so look in TWS")),
+        }
+        let stuck = |o: &Order| match o.state {
+            State::Working if o.basket.is_none() && at - o.sent > CHASE => Some("Cancelling: not filled within a minute"),
+            // It may still reach the market later, at a price that is old by then.
+            State::Sending if o.id.is_some() && at - o.sent > ACKNOWLEDGE => Some("Cancelling: IBKR did not acknowledge it within ten seconds"),
+            _ => None,
+        };
+        for (k, why) in self.list.iter().filter(|o| !o.unwanted).filter_map(|o| Some((o.key.clone(), stuck(o)?))).collect::<Vec<_>>() {
+            self.pull(&k, why);
+        }
+        // Without the account nothing can be said about a position.
+        let mut n = if self.positions_in { 0 } else { self.exits.len() };
+        while let Some(e) = self.exits.get(n).cloned() {
+            let what = e.what.as_ref().unwrap_or(&e.symbol);
+            let long = at - e.since > if e.what.is_none() { ANSWER } else { PATIENCE + CHASE + ANSWER };
+            let say = self.over(&e).or(long.then(|| {
+                if !self.quiet(&e.symbol, e.what.as_deref()) {
+                    Some(format!("{what} may still be held. IBKR did not confirm what happened to an order in time, so look in TWS"))
+                } else {
+                    // Its price is no longer followed, so nothing has gone on with it.
+                    self.held.contains_key(what).then(|| format!("{what} is still held. Its sale stopped when Northbook lost its price"))
+                }
+            }));
+            match say {
+                None => n += 1,
+                Some(t) => {
+                    self.exits.remove(n);
+                    t.iter().for_each(|t| self.warn(t));
+                }
             }
         }
     }
 
-    /// The user, or the stop button, wants this order gone.
-    pub fn cancel(&mut self, key: &str, note: &str) {
-        let Some(o) = self.find(key) else { return };
-        if o.closing {
-            let s = o.symbol.clone();
-            self.exits.retain(|e| e.symbol != s);
+    /// Give up on an order that IBKR has not looked up in time.
+    pub fn slow(&mut self, key: &str) {
+        if let Some(o) = self.find(key) {
+            (o.sent, o.unwanted) = (0, true);
+            self.set(key, State::Cancelled, SLOW);
         }
+    }
+
+    /// The user wants this order gone. If it was a sale to get out of a position, no other follows.
+    pub fn cancel(&mut self, key: &str, note: &str) {
+        self.exits.retain(|e| e.key.as_deref() != Some(key));
         self.pull(key, note);
     }
 
     /// Cancel one order. False when IBKR may have it and could not be told.
     fn pull(&mut self, key: &str, note: &str) -> bool {
+        let there = !self.cut && self.send.is_some();
         let Some(o) = self.find(key) else { return true };
         let state = o.state;
         if matches!(state, State::Waiting | State::Pricing) {
-            self.set(key, State::Skipped, "You skipped it");
+            self.set(key, State::Skipped, if note.is_empty() { "You skipped it".into() } else { done(note) });
         } else if state == State::Sending && o.id.is_none() {
             o.sent = 0;
             self.set(key, State::Cancelled, "It had not been sent");
         } else if state.open() {
-            o.unwanted = true;
+            (o.unwanted, o.asked, o.late) = (true, if there { now() } else { 0 }, false);
             let told = self.send.as_ref().is_some_and(|c| c.send(Cmd::Cancel(key.into())).is_ok());
-            self.set(key, state, if told { note } else { "Cancelling: IBKR can't be reached. It will be told when the paper account is connected again" });
-            return told;
+            self.set(key, state, note);
+            return there && told;
         }
         true
+    }
+
+    /// TWS has lost its own connection to IBKR, or this one has just come up. Nothing known about the account is certain now.
+    pub fn link(&mut self, cut: bool) {
+        (self.cut, self.positions_in, self.pnl) = (cut, false, None);
+        if cut && (self.open() > 0 || !self.exits.is_empty()) {
+            self.warn("TWS has lost its connection to IBKR. Your open orders stay as they are, and nothing can be sent or cancelled until it is back");
+        }
+        if !cut {
+            self.list.iter_mut().for_each(|o| o.asked = 0);
+            self.insist();
+        }
+    }
+
+    /// Ask again for every cancel that IBKR has not confirmed. Orders left in TWS are never listed, so they are asked for by
+    /// number like the rest.
+    pub fn insist(&mut self) {
+        for (k, note) in self.list.iter().filter(|o| o.unwanted && o.state.open() && now() - o.asked > 5).map(|o| (o.key.clone(), o.note.clone())).collect::<Vec<_>>() {
+            self.pull(&k, &note);
+        }
     }
 
     /// The stop button: nothing new is sent and everything of ours still open is cancelled.
@@ -829,6 +1018,7 @@ impl Orders {
 
     /// `spare` lets sales that get out of a position go on.
     pub fn halt(&mut self, why: &str, spare: bool) {
+        self.stopped = true;
         if self.route.paper() {
             self.route = Route::Tell;
         }
@@ -840,9 +1030,15 @@ impl Orders {
         self.warn(why);
         match lost {
             0 => {}
-            1 => self.warn("IBKR can't be reached, so one order may still be open there. Cancel it in TWS"),
-            n => self.warn(&format!("IBKR can't be reached, so {n} orders may still be open there. Cancel them in TWS")),
+            1 => self.warn("IBKR can't be reached, so one order may still be open there. Cancel it in TWS, or connect again and Northbook does"),
+            n => self.warn(&format!("IBKR can't be reached, so {n} orders may still be open there. Cancel them in TWS, or connect again and Northbook does")),
         }
+    }
+
+    /// Today's loss, once it is past the limit and anything could still add to it.
+    pub fn past(&self) -> Option<f64> {
+        let adds = |o: &Order| !o.closing && !o.unwanted && (o.state.open() || matches!(o.state, State::Waiting | State::Pricing));
+        self.pnl.filter(|p| *p <= -self.limits.loss && (self.route.paper() || self.list.iter().any(adds))).map(|p| -p)
     }
 
     pub fn open(&self) -> usize {
@@ -850,6 +1046,116 @@ impl Orders {
     }
 
     // --- what IBKR says ---
+
+    /// An order as TWS has it now. Its size and its limit can be changed there by hand.
+    pub fn found(&mut self, key: &str, id: i32, qty: f64, limit: Option<f64>) {
+        if let Some(q) = self.find(key) {
+            q.id = Some(id);
+            if qty > 0.0 {
+                q.qty = qty;
+            }
+            q.limit = limit.filter(|l| *l > 0.0).unwrap_or(q.limit);
+        }
+    }
+
+    /// IBKR is done with an order. It may have filled in part a moment ago, so what is held is not certain until the next list.
+    pub fn finish(&mut self, key: &str, state: State, note: impl Into<String>) {
+        self.set(key, state, note);
+        if let Some((what, symbol)) = self.find(key).map(|q| (q.what(), q.symbol.clone())) {
+            self.moved.entry(what).or_insert(Moved { symbol, n: 0.0, at: Instant::now() }).at = Instant::now();
+        }
+    }
+
+    /// What has become of an order, how much of it has filled, and how much is left.
+    pub fn heard(&mut self, key: &str, news: News, filled: f64, left: f64) {
+        let Some(q) = self.find(key) else { return };
+        let more = filled > q.said;
+        q.said = q.said.max(filled);
+        if matches!(news, News::Open | News::Filled) && filled + left > 0.0 {
+            q.qty = filled + left;
+        }
+        if news == News::Filled {
+            q.said = q.said.max(q.qty);
+        }
+        // Said twice, it is no news.
+        let (was, whole, note) = (q.state, q.filled.max(q.said) >= q.qty - 1e-9, q.note.clone());
+        let fresh = was.open() || more;
+        match news {
+            News::Filled if fresh => self.finish(key, State::Filled, ""),
+            News::Cancelled if fresh && was != State::Filled => {
+                let note = if q.unwanted { done(&note) } else { ELSEWHERE.into() };
+                self.finish(key, State::Cancelled, note)
+            }
+            News::Rejected if fresh && was != State::Filled => self.finish(key, State::Refused, if note.is_empty() { "IBKR rejected it".into() } else { note }),
+            News::Open => {
+                match was {
+                    State::Working => {}
+                    State::Held => {
+                        // The user pressed Transmit in TWS. Its minute starts now.
+                        q.sent = now();
+                        let note = if q.unwanted { note } else { "Sent from TWS".into() };
+                        self.set(key, State::Working, note);
+                    }
+                    State::Unknown if !q.unwanted => self.set(key, State::Working, ""),
+                    State::Unknown | State::Sending => self.set(key, State::Working, note),
+                    _ if whole => return,
+                    // Given up too soon, or made larger in TWS after it had filled.
+                    _ => {
+                        q.asked = 0;
+                        let words = q.words();
+                        self.set(key, State::Working, "IBKR has it open after all");
+                        self.warn(&format!("IBKR still has an order open that looked finished: {words}"));
+                    }
+                }
+                self.insist();
+            }
+            _ => {}
+        }
+    }
+
+    /// Orders that must be over if IBKR does not list them: it had time to hear of them, and lists all but those left in TWS.
+    pub fn doubtful(&self) -> Vec<String> {
+        self.list.iter().filter(|q| q.state == State::Unknown || q.state == State::Working && now() - q.sent > ACKNOWLEDGE).map(|q| q.key.clone()).collect()
+    }
+
+    /// IBKR has listed what is open and what filled today, and did not name these. When `sure` is false it was asked so soon
+    /// after a start that TWS may not have its own orders back yet, and it has to be asked again.
+    pub fn missing(&mut self, keys: &[String], sure: bool) {
+        for k in keys {
+            let Some(q) = self.find(k).filter(|q| q.state.open()).map(|q| q.clone()) else { continue };
+            if !sure {
+                self.set(k, State::Unknown, if q.unwanted { q.note.as_str() } else { "IBKR doesn't list it yet. Northbook asks again in a few seconds" });
+            } else if day(q.sent) == day(now()) {
+                self.finish(k, State::Cancelled, "It is no longer open at IBKR");
+            } else {
+                self.finish(k, State::Expired, "It was for an earlier day. IBKR lists only today's fills, so check the account's history");
+            }
+        }
+    }
+
+    /// Whether IBKR has counted fills today that it has not reported.
+    pub fn short(&self) -> bool {
+        self.list.iter().any(|o| o.said > o.filled + 1e-9 && day(o.sent) == day(now()))
+    }
+
+    /// IBKR's list of everything the account holds, asked for at `asked`. It counts every fill but the latest.
+    pub fn listed(&mut self, held: BTreeMap<String, Held>, asked: Instant) {
+        if !self.positions_in {
+            self.exits.iter_mut().for_each(|e| e.since = now());
+        }
+        (self.held, self.positions_in) = (held, true);
+        self.moved.retain(|_, m| m.at + LAG > asked);
+        for o in self.list.iter_mut().filter(|o| o.said > o.counted) {
+            if !self.moved.contains_key(&o.what()) {
+                o.counted = o.said;
+            }
+        }
+    }
+
+    /// Whether a new list would count fills that the last one may have missed.
+    pub fn stale(&self) -> bool {
+        self.moved.values().any(|m| m.at.elapsed() > LAG)
+    }
 
     /// One execution. Counted once however often it is reported.
     pub fn fill(&mut self, key: &str, exec: &str, shares: f64, price: f64) {
@@ -860,16 +1166,20 @@ impl Orders {
         o.seen.push(exec.into());
         o.filled += shares;
         o.paid += shares * price;
-        let (what, signed) = (o.what(), if o.buy { shares } else { -shares });
-        let new = Held { symbol: o.symbol.clone(), opt: o.opt.clone(), n: 0.0, cost: price, id: 0 };
-        let done = o.filled >= o.qty - 1e-9;
-        let (state, note) = if done { (State::Filled, String::new()) } else { (o.state, format!("{} of {} filled", fmt::num(o.filled, 0), fmt::num(o.qty, 0))) };
+        let (what, symbol, signed) = (o.what(), o.symbol.clone(), if o.buy { shares } else { -shares });
+        let new = Held { symbol: symbol.clone(), opt: o.opt.clone(), n: 0.0, cost: price, id: 0 };
         // A fill can overtake a cancel, so it always wins over an earlier end.
-        (o.state, o.note) = (state, note);
+        if o.filled >= o.qty - 1e-9 {
+            (o.state, o.note) = (State::Filled, String::new());
+        } else if o.state == State::Held {
+            // Transmitted in TWS while nobody was listening.
+            (o.state, o.note) = (State::Unknown, "Sent from TWS".into());
+        }
         let o = o.clone();
         self.save(&o);
         // The broker thread asks IBKR for the positions again soon after, and that replaces this.
-        *self.moved.entry(what.clone()).or_default() += signed;
+        let m = self.moved.entry(what.clone()).or_insert(Moved { symbol, n: 0.0, at: Instant::now() });
+        (m.n, m.at) = (m.n + signed, Instant::now());
         self.held.entry(what).or_insert(new).n += signed;
     }
 
@@ -888,18 +1198,29 @@ impl Orders {
 
     /// The connection went: what was open is now unknown.
     pub fn lost(&mut self) {
-        (self.send, self.pnl, self.positions_in) = (None, None, false);
+        (self.send, self.pnl, self.positions_in, self.cut) = (None, None, false, false);
         self.held.clear();
-        self.moved.clear();
-        for e in std::mem::take(&mut self.exits) {
-            self.warn(&format!("{} may still be held. The paper connection closed while it was being sold, so look in TWS", e.symbol));
+        // What became of a sale is told once IBKR can be asked.
+        for e in self.exits.clone().iter().filter(|e| e.last.is_none()) {
+            self.warn(&format!("{} may still be held. The paper connection closed while it was being sold, so look in TWS", e.what.as_ref().unwrap_or(&e.symbol)));
         }
-        for (k, state, id) in self.list.iter().filter(|o| o.state.open()).map(|o| (o.key.clone(), o.state, o.id)).collect::<Vec<_>>() {
+        self.exits.retain(|e| e.key.is_some());
+        for e in self.exits.iter_mut().filter(|e| e.last.is_none()) {
+            e.last = Some("The paper connection closed while it was being sold".into());
+        }
+        for (k, state, id, unwanted) in self.list.iter().filter(|o| o.state.open()).map(|o| (o.key.clone(), o.state, o.id, o.unwanted)).collect::<Vec<_>>() {
+            let o = self.find(&k).unwrap();
+            (o.asked, o.late) = (0, false);
             match state {
-                State::Held => self.set(&k, state, UNSENT),
+                State::Held if !unwanted => self.set(&k, state, UNSENT),
+                State::Held => {}
                 State::Sending if id.is_none() => {
-                    self.find(&k).unwrap().sent = 0;
+                    o.sent = 0;
                     self.set(&k, State::Cancelled, "The connection closed before it was sent")
+                }
+                _ if unwanted => {
+                    let note = o.note.clone();
+                    self.set(&k, State::Unknown, note)
                 }
                 _ => self.set(&k, State::Unknown, "The connection closed while this was open. Reconnect to see what happened"),
             }

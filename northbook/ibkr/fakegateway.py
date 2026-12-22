@@ -84,7 +84,11 @@ class FakeGateway:
         self.server, self.tasks = None, set()
         self.book, self.done, self.held, self.quotes = {}, [], {}, {}        # orders, executions, shares by contract, live quotes
         self.cash, self.watch, self.pnl = 0.0, set(), {}
-        self.mute, self.early, self.others = set(), False, {}               # see steer()
+        # How it is being difficult, and orders it has not acknowledged: see steer()
+        self.mute, self.early, self.others, self.queue = set(), False, {}, []
+        self.deaf = self.block = self.silent = self.frozen = False
+        self.late = self.cut = self.shy = 0
+        self.blind = {}                                  # until when a client's own open orders are missing from its list
 
     async def __aenter__(self):
         self.server = await asyncio.start_server(self._client, "127.0.0.1", self.port)
@@ -145,9 +149,14 @@ class FakeGateway:
                 return w.close()
             self.clients[w] = me
             self._send(w, 9, "NextValidId", orderId=self._top(me) + 1)
+            if self.shy:
+                self.blind[w] = now + self.shy
+                asyncio.get_running_loop().call_later(self.shy, lambda: [self._show(r, w) for r in self.book.values() if r.state in WORKING and r.client == me])
             self._send(w, 15, "ManagedAccounts", accountsList=",".join([self.account, *sorted({a for a, _ in self.others})]))
         elif mid == 8:
             self._send(w, 9, "NextValidId", orderId=self._top(self.clients[w]) + 1)
+        elif mid in (5, 7, 16, 61) and self.block:
+            pass
         elif mid == 61:
             for cid in self.held:
                 self._position(w, cid)
@@ -164,7 +173,7 @@ class FakeGateway:
             self.pnl.pop(w, None)
         elif mid in (5, 16):
             for r in reversed(list(self.book.values())):
-                if r.state in WORKING and (mid == 16 or r.client == self.clients[w]):
+                if r.state in WORKING and (mid == 16 or r.client == self.clients[w]) and now >= self.blind.get(w, 0):
                     self._show(r, w)
             self._send(w, 53, "OpenOrdersEnd")
         elif mid == 7:
@@ -261,6 +270,10 @@ class FakeGateway:
         r.contract, r.order, o.permId = q.contract, o, r.perm
         if not o.transmit:
             return                                       # held in TWS: the real one says nothing either
+        if self.silent:
+            r.state = "ApiPending"
+            self.queue.append(r)
+            return self._status(r, w)
         opt = self.options.get(q.contract.conId)
         size = 100 if opt else 1
         why = ("Cannot sell an option that is not held" if opt and o.action == "SELL" and float(o.totalQuantity) > self.held.get(q.contract.conId, (0, 0))[0] else
@@ -280,11 +293,16 @@ class FakeGateway:
 
     def _cancel(self, w, oid):
         r = self.book.get((self.clients[w], oid))
-        if r is None:
+        if self.deaf:
+            return
+        if r is None or r.state == "Lost":
             return self._error(w, oid, 10147, f"OrderId {oid} that needs to be cancelled is not found.")
         if r.state not in (*WORKING, "Held"):
             return self._error(w, oid, 10148, f"OrderId {oid} that needs to be cancelled cannot be cancelled, state: {r.state}.")
         held, r.state = r.state == "Held", "Cancelled"
+        if self.cut:
+            n, self.cut = self.cut, 0
+            return self._fill(r, n)
         self._status(r, w)
         self._error(w, oid, 202, "Order Canceled - reason:" + ("Order was discarded." if held else ""))
         if held:
@@ -304,11 +322,58 @@ class FakeGateway:
         mute [SYMBOL ...]                     never answer lookups of these, as TWS has been seen to do
         transmit                              press Transmit on every held order
         drop SYMBOL                           cancel its working orders by hand
+        edit SYMBOL SHARES                    change the size of its open orders by hand
         hold SYMBOL CURRENCY SHARES COST [ACCOUNT]   change a position by hand, or one in another account
+        part SYMBOL SHARES                    fill exactly this many of its working orders, at their limit
+        cut SHARES                            fill this many of the next order that is cancelled, as the cancel arrives
+        late MS                               report fills and positions this long after the status that counts them
+        deaf|block|silent|frozen on|off       ignore cancels, leave lists unanswered, acknowledge no order, send no quotes
+        outage on|off                         lose the connection to IBKR: say so, and the first three of those at once
+        hang SECONDS                          stop altogether for a while, then go on where it was
+        restart [SECONDS]                     cut everyone off, forget held orders, and list open ones only after so long
+        expect SYMBOL STATE FILLED OF         fail unless its newest order is like this
+        have SYMBOL SHARES                    fail unless this many are held
         """
         what, *a = line.split()
-        if what in ("fills", "early"):
+        if what in ("fills", "early", "deaf", "block", "silent", "frozen"):
             setattr(self, what, a[0] == "on")
+        elif what in ("late", "cut"):
+            setattr(self, what, int(a[0]))
+        elif what == "outage":
+            self.deaf = self.block = self.silent = a[0] == "on"
+            for w in self.clients:
+                self._error(w, -1, *((1100, "Connectivity between IBKR and Trader Workstation has been lost.") if self.deaf else
+                                     (1102, "Connectivity between IBKR and Trader Workstation has been restored - data maintained.")))
+            while self.queue and not self.deaf:
+                r = self.queue.pop(0)
+                r.state = "Submitted"
+                self._show(r)
+        elif what == "hang":
+            time.sleep(float(a[0]))
+        elif what == "restart":
+            for r in self.book.values():
+                r.state = "Lost" if r.state == "Held" else r.state
+            self.shy = float(a[0]) if a else 0
+            for w in list(self.clients):
+                w.close()
+        elif what == "edit":
+            for r in self.book.values():
+                if r.state in (*WORKING, "Held") and r.contract.symbol == a[0]:
+                    r.order.totalQuantity = a[1]
+                    if r.state in WORKING:
+                        self._show(r)
+        elif what == "part":
+            for r in list(self.book.values()):
+                if r.state in WORKING and r.contract.symbol == a[0]:
+                    self._fill(r, float(a[1]))
+        elif what == "expect":
+            r = [r for r in self.book.values() if r.contract.symbol == a[0]][-1]
+            if [r.state, f"{r.filled:g}", f"{float(r.order.totalQuantity):g}"] != a[1:]:
+                raise ValueError(f"{r.state} {r.filled:g} {r.order.totalQuantity}")
+        elif what == "have":
+            n = self.held.get(MASTER[a[0], "USD"][0], (0, 0))[0]
+            if n != float(a[1]):
+                raise ValueError(f"{n:g}")
         elif what == "mute":
             self.mute = set(a)
         elif what == "transmit":
@@ -439,10 +504,11 @@ class FakeGateway:
                 for w in list(self.pnl):
                     self._profit(w)
 
-    def _fill(self, r):
+    def _fill(self, r, n=None):
+        """Fill what the quote allows, or exactly `n` at the limit."""
         cid, buy = r.contract.conId, r.order.action == "BUY"
         bid, nb, ask, na = self.quote(cid)
-        px, size = (ask, na) if buy else (bid, nb)
+        px, size = (r.order.lmtPrice, n) if n else (ask, na) if buy else (bid, nb)
         if size <= 0 or (r.order.lmtPrice < px if buy else r.order.lmtPrice > px):
             return
         n = min(size, float(r.order.totalQuantity) - r.filled)
@@ -464,15 +530,23 @@ class FakeGateway:
         if r.filled >= float(r.order.totalQuantity):
             r.state = "Filled"
         w = self._to(r)
-        if self.early:
-            for v in self.watch:
+
+        def report():
+            if self.early:
+                for v in self.watch:
+                    self._position(v, cid)
+            if w in self.clients:
+                self._send(w, 11, "ExecutionDetails", reqId=-1, contract=r.contract, execution=x)
+                if not self.late:
+                    self._show(r)
+                self._send(w, 59, "CommissionAndFeesReport", execId=x["execId"], commissionAndFees=fee, currency="USD")
+            for v in () if self.early else self.watch:
                 self._position(v, cid)
-        if w:
-            self._send(w, 11, "ExecutionDetails", reqId=-1, contract=r.contract, execution=x)
+        if self.late:
             self._show(r)
-            self._send(w, 59, "CommissionAndFeesReport", execId=x["execId"], commissionAndFees=fee, currency="USD")
-        for v in () if self.early else self.watch:
-            self._position(v, cid)
+            asyncio.get_running_loop().call_later(self.late / 1000, report)
+        else:
+            report()
         for v in list(self.pnl) if first or r.state == "Filled" else ():
             self._profit(v)
 
@@ -530,7 +604,9 @@ class FakeGateway:
             upto = int(np.searchsorted(tape.t[idx], (time.time() - start) * self.speed))
             for j in idx[i:upto]:
                 now = int(time.time())
-                if trades:
+                if self.frozen:
+                    pass
+                elif trades:
                     px = (pa0[j] if tape.kind[j] == 0 else pb0[j]) / 100
                     self._send(w, 99, "TickByTickData", reqId=q.reqId, tickType=2 if q.tickType == "AllLast" else 1, historicalTickLast=dict(
                         time=now, price=px, size=str(int(tape.size[j] * LOT)), exchange="ARCA"))
