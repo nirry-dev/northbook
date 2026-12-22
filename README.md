@@ -65,6 +65,8 @@ A signal is an alert set to buy, sell, trade the 30-second forecast or close a p
 
 Paper fills are IBKR's simulation. They don't show the queue, or what your own order does to the price.
 
+[Other APIs that take orders](docs/trading-apis.md) from someone in Canada, with sources.
+
 Settings are kept in `%LOCALAPPDATA%\Northbook`. After redoing the research, run `python -m northbook.terminal.export_app` and `python tests/export_parity.py`, then build again.
 
 ## Web page and Python lab
