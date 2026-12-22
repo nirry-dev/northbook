@@ -22,3 +22,7 @@ data/tapes/
 data/replay/
 data/public/
 data/*.txt
+data/paper/
+data/grid/
+data/replay_try/
+data/replay_tuned/

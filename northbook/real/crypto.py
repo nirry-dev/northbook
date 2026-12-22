@@ -38,6 +38,17 @@ class Book:
         self.lo = r["price"] if self.lo != self.lo else min(self.lo, r["price"])
         self.n += 1
 
+    def fill(self, buy, usd, rate):
+        """Average price for `usd` worth taken from the book at once, or None if ten levels don't hold that much."""
+        left = cost = usd * rate
+        got = 0.0
+        for p in sorted(self.a if buy else self.b, reverse=not buy):
+            q = min(left / p, (self.a if buy else self.b)[p])
+            got, left = got + q, left - q * p
+            if left <= 1e-9 * cost:
+                return cost / got
+        return None
+
     def row(self, t):
         """The second that just ended, then a clean slate for its trades. None while the book is empty or crossed."""
         out = None

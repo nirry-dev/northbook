@@ -47,6 +47,21 @@ OLD = dict(
     known="Published studies found trend, turn-of-month and volatility effects in data that overlap these years. A pass checks an old finding. It is not a discovery.",
 )
 
+CRYPTO = dict(
+    data="Kraken's public order books and trades, live and without an account. The slopes were fitted on 00:38 to 01:18 New York time on 22 December 2026 and stay fixed.",
+    pressure=dict(claim="More money waiting to buy than to sell in the ten best prices means the price rises over the next 5 seconds",
+                  seconds=5, slopes={"BTC/USD": 1.481, "ETH/USD": 0.3049, "SOL/USD": 2.2378, "XRP/USD": 0.429}),
+    catch_up=dict(claim="A Canadian-dollar price that has fallen behind its US-dollar price, against their ten-minute norm, catches up over the next 30 seconds",
+                  seconds=30, slopes={"BTC/CAD": 0.2315, "ETH/CAD": 0.3513, "SOL/CAD": 1.1924, "XRP/CAD": 0.5936}),
+    trade="With no trade open in a pair, when the forecast is larger than the spread: US$1,000 at what the book offers one second later, closed the same way after the forecast's time is up. Each order is written down before it fills.",
+    fees="Kraken's first tier for a market order, 0.80% of each trade",
+    tests=dict(skill="R-squared of each forecast against no change, averaged over its four pairs: lower bound above 0",
+               before_fees="Mean result of its trades after the spread, before fees: at least 30 trades and a lower bound above 0",
+               after_fees="The same after fees"),
+    blocks="Half-hour blocks shared by all pairs, resampled 5,000 times. A bound is the lowest or highest 5%.",
+    size=1000, fee=80.0,
+)
+
 
 def digest():
-    return hashlib.sha256(json.dumps([EXPLORE, HELD, FUNDS, WARM, TICKS, OLD], sort_keys=True).encode()).hexdigest()[:12]
+    return hashlib.sha256(json.dumps([EXPLORE, HELD, FUNDS, WARM, TICKS, OLD, CRYPTO], sort_keys=True).encode()).hexdigest()[:12]

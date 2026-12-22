@@ -14,6 +14,7 @@ import pathlib
 import time
 import zlib
 from websockets.asyncio.client import connect
+from websockets.exceptions import WebSocketException
 
 URL = "wss://ws.kraken.com/v2"
 OUT = pathlib.Path(__file__).resolve().parents[2] / "data" / "kraken"
@@ -45,24 +46,30 @@ class Tape:
             self.f = None
 
 
-async def record(until, folder=OUT, pairs=PAIRS, url=URL, say=print):
-    tape, wait = Tape(folder), 1
+async def listen(until, write, pairs=PAIRS, url=URL, say=print):
+    """Hand every message to `write`, and reconnect when the line drops."""
+    wait = 1
+    while time.time() < until:
+        try:
+            async with connect(url, max_size=None, open_timeout=15, ping_interval=20) as ws:
+                for p in (dict(channel="instrument"), dict(channel="book", symbol=pairs, depth=10), dict(channel="ticker", symbol=pairs, event_trigger="bbo"),
+                          dict(channel="trade", symbol=pairs, snapshot=False)):
+                    await ws.send(json.dumps(dict(method="subscribe", params=p)))
+                say(f"{dt.datetime.now():%H:%M:%S} connected", flush=True)
+                while time.time() < until:
+                    write(await asyncio.wait_for(ws.recv(), 15))                   # Kraken sends a heartbeat every second
+                    wait = 1
+        except (OSError, asyncio.TimeoutError, WebSocketException) as e:
+            write(json.dumps(dict(channel="gap", why=type(e).__name__)))
+            say(f"{dt.datetime.now():%H:%M:%S} {type(e).__name__}: {e}; again in {wait} s", flush=True)
+            await asyncio.sleep(wait)
+            wait = min(2 * wait, 60)
+
+
+async def record(until, folder=OUT, **how):
+    tape = Tape(folder)
     try:
-        while time.time() < until:
-            try:
-                async with connect(url, max_size=None, open_timeout=15, ping_interval=20) as ws:
-                    for p in (dict(channel="instrument"), dict(channel="book", symbol=pairs, depth=10), dict(channel="ticker", symbol=pairs, event_trigger="bbo"),
-                              dict(channel="trade", symbol=pairs, snapshot=False)):
-                        await ws.send(json.dumps(dict(method="subscribe", params=p)))
-                    say(f"{dt.datetime.now():%H:%M:%S} connected", flush=True)
-                    while time.time() < until:
-                        tape.write(await asyncio.wait_for(ws.recv(), 15))          # Kraken sends a heartbeat every second
-                        wait = 1
-            except Exception as e:
-                tape.write(json.dumps(dict(channel="gap", why=type(e).__name__)))
-                say(f"{dt.datetime.now():%H:%M:%S} {type(e).__name__}: {e}; again in {wait} s", flush=True)
-                await asyncio.sleep(wait)
-                wait = min(2 * wait, 60)
+        await listen(until, tape.write, **how)
     finally:
         tape.close()
     return tape.lines

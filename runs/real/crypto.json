@@ -1,0 +1,111 @@
+{
+ "plan": "4dd01047b3f7",
+ "first": 1797920342,
+ "last": 1797920430,
+ "hours": 0.02,
+ "families": {
+  "pressure": {
+   "skill": {
+    "mean": 0.05352137029365069,
+    "low": 0.05352137029365069,
+    "high": 0.05352137029365069,
+    "blocks": 1
+   },
+   "before_fees": {
+    "mean": -0.904111111111111,
+    "low": -0.904111111111111,
+    "high": -0.904111111111111,
+    "blocks": 1
+   },
+   "after_fees": {
+    "mean": -160.9041111111111,
+    "low": -160.9041111111111,
+    "high": -160.9041111111111,
+    "blocks": 1
+   },
+   "trades": 18,
+   "pairs": {
+    "BTC/USD": {
+     "r2": 0.20603563531010302,
+     "spread": 0.02227913302949307,
+     "trades": 10,
+     "mean": -1.3474
+    },
+    "ETH/USD": {
+     "r2": 0.04976701795115741,
+     "spread": 0.06826800654001293,
+     "trades": 8,
+     "mean": -0.35
+    },
+    "SOL/USD": {
+     "r2": -0.015967760405443655,
+     "spread": 1.7566974088709726,
+     "trades": 0,
+     "mean": null
+    },
+    "XRP/USD": {
+     "r2": -0.02574941168121398,
+     "spread": 0.13445468541053066,
+     "trades": 0,
+     "mean": null
+    }
+   },
+   "passes": {
+    "skill": true,
+    "before_fees": false,
+    "after_fees": false
+   }
+  },
+  "catch_up": {
+   "skill": {
+    "mean": 0.1954242217006555,
+    "low": 0.1954242217006555,
+    "high": 0.1954242217006555,
+    "blocks": 1
+   },
+   "before_fees": {
+    "mean": null,
+    "low": null,
+    "high": null
+   },
+   "after_fees": {
+    "mean": null,
+    "low": null,
+    "high": null
+   },
+   "trades": 0,
+   "pairs": {
+    "BTC/CAD": {
+     "r2": 0.007747892675926778,
+     "spread": 3.48757454690594,
+     "trades": 0,
+     "mean": null
+    },
+    "ETH/CAD": {
+     "r2": 0.04932587605606581,
+     "spread": 4.984630721941547,
+     "trades": 0,
+     "mean": null
+    },
+    "SOL/CAD": {
+     "r2": 0.6617613505897463,
+     "spread": 12.215978499877146,
+     "trades": 0,
+     "mean": null
+    },
+    "XRP/CAD": {
+     "r2": 0.06286176748088311,
+     "spread": 7.5769268545929505,
+     "trades": 0,
+     "mean": null
+    }
+   },
+   "passes": {
+    "skill": true,
+    "before_fees": false,
+    "after_fees": false
+   }
+  }
+ },
+ "replay_agrees": 0.9523809523809523
+}

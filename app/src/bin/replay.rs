@@ -3,7 +3,8 @@
 //!   cargo run --release --bin replay -- <output folder> <tape.nbt>...
 //!
 //! One file per tape: rows of 32-bit floats in the order of COLUMNS, from the first second after 9:30.
-//! The second maker runs without the stress rule, so the two can be compared.
+//! The second maker runs without the stress rule, so the two can be compared. GAMMA and LOTS in the
+//! environment change that second maker.
 
 use northbook::engine::{Engine, Maker};
 use northbook::tape::{Tape, Tick};
@@ -14,7 +15,7 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 const COLUMNS: &str = "t bid ask qb qa px ofi flow level alpha fr2 stress sigma gate_q gate_net gate_fees gate_fills free_q free_net free_fees free_fills hawkes kyle ofi_r2 ofi_next_r2 half_life noise es edge maker_bid maker_ask";
 
-fn run(tape: Tape) -> (Vec<f32>, f64) {
+fn run(tape: Tape, mine: Maker) -> (Vec<f32>, f64) {
     let t0 = std::time::Instant::now();
     let (mut e, mut out): (Option<Engine>, Vec<f32>) = (None, Vec::with_capacity(23400 * 31));
     let mut done = 0;
@@ -39,7 +40,7 @@ fn run(tape: Tape) -> (Vec<f32>, f64) {
     for (t, tick) in tape {
         match tick {
             Tick::Quote(b) => {
-                let e = e.get_or_insert_with(|| Engine::new(Maker { gate: false, ..Maker::default() }, vec![], b.mid()));
+                let e = e.get_or_insert_with(|| Engine::new(mine, vec![], b.mid()));
                 // Close the seconds before this event with the quote that stood then.
                 e.advance(t);
                 record(e, &mut done, &mut out);
@@ -61,6 +62,9 @@ fn main() {
     let mut a = std::env::args().skip(1);
     let folder = PathBuf::from(a.next().expect("an output folder"));
     let files: Vec<PathBuf> = a.map(PathBuf::from).collect();
+    let set = |name: &str, or: f64| std::env::var(name).map_or(or, |v| v.parse().expect("a number"));
+    let base = Maker::default();
+    let mine = Maker { gate: false, gamma: set("GAMMA", base.gamma), lots: set("LOTS", base.lots), ..base };
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join("columns.txt"), COLUMNS).unwrap();
     let (next, say) = (AtomicUsize::new(0), Mutex::new(std::io::stdout()));
@@ -71,7 +75,7 @@ fn main() {
                     let line = match Tape::open(f) {
                         Ok(t) => {
                             let h = t.head.clone();
-                            let (rows, secs) = run(t);
+                            let (rows, secs) = run(t, mine);
                             let bytes: Vec<u8> = rows.iter().flat_map(|v| v.to_le_bytes()).collect();
                             let name = f.file_stem().unwrap().to_string_lossy();
                             std::fs::write(folder.join(format!("{name}.f32")), bytes).unwrap();

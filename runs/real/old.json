@@ -1,0 +1,355 @@
+{
+ "plan": "be15a2e72ea0",
+ "first": "1929-01-14",
+ "last": "2005-05-31",
+ "days": 20215,
+ "eras_from": [
+  "1929-01-14",
+  "1951-12-17",
+  "1978-09-21"
+ ],
+ "ideas": [
+  {
+   "id": "T63G",
+   "family": "Trend",
+   "claim": "Funds keep moving the way they moved over 63 days (garch volatility scaling)",
+   "sharpe": 0.6698276236003299,
+   "low": 0.4426594969157119,
+   "high": 0.9047071486573995,
+   "t": 5.096968018041466,
+   "before_costs": 0.7781825169500832,
+   "eras": [
+    0.4661044997743279,
+    1.2240093526887978,
+    0.48340268865890546
+   ],
+   "turnover": 52.9489103124783,
+   "passes": true,
+   "since_2009": 0.3185756851934439
+  },
+  {
+   "id": "T63S",
+   "family": "Trend",
+   "claim": "Funds keep moving the way they moved over 63 days (simple volatility scaling)",
+   "sharpe": 0.6734246309556503,
+   "low": 0.43630864383442985,
+   "high": 0.9061959426843947,
+   "t": 5.215599011901698,
+   "before_costs": 0.7577574135719642,
+   "eras": [
+    0.453376747149974,
+    1.274096168307148,
+    0.5184503967370482
+   ],
+   "turnover": 41.78160823761754,
+   "passes": true,
+   "since_2009": 0.3936296466939946
+  },
+  {
+   "id": "T126G",
+   "family": "Trend",
+   "claim": "Funds keep moving the way they moved over 126 days (garch volatility scaling)",
+   "sharpe": 0.5543464582867383,
+   "low": 0.2964438005373805,
+   "high": 0.8273901069698519,
+   "t": 4.42010846066569,
+   "before_costs": 0.6386729629371148,
+   "eras": [
+    0.21676183030858023,
+    1.2375597164286287,
+    0.4403653840405319
+   ],
+   "turnover": 39.095500657313416,
+   "passes": true,
+   "since_2009": 0.15119376223163716
+  },
+  {
+   "id": "T126S",
+   "family": "Trend",
+   "claim": "Funds keep moving the way they moved over 126 days (simple volatility scaling)",
+   "sharpe": 0.5854986308419015,
+   "low": 0.3285374829007955,
+   "high": 0.8365439115444586,
+   "t": 4.761668598939653,
+   "before_costs": 0.6461059230066625,
+   "eras": [
+    0.26273444590259853,
+    1.265556255857584,
+    0.48231386502043083
+   ],
+   "turnover": 28.36687092139712,
+   "passes": true,
+   "since_2009": 0.2596343586715568
+  },
+  {
+   "id": "T252G",
+   "family": "Trend",
+   "claim": "Funds keep moving the way they moved over 252 days (garch volatility scaling)",
+   "sharpe": 0.5799325896120155,
+   "low": 0.33479190426316674,
+   "high": 0.840722889635402,
+   "t": 4.619239942755507,
+   "before_costs": 0.6499841601335127,
+   "eras": [
+    0.40664969910526083,
+    0.9998638201478711,
+    0.5439141673225869
+   ],
+   "turnover": 29.88503964639286,
+   "passes": true,
+   "since_2009": 0.10053023068486976
+  },
+  {
+   "id": "T252S",
+   "family": "Trend",
+   "claim": "Funds keep moving the way they moved over 252 days (simple volatility scaling)",
+   "sharpe": 0.5729941578639566,
+   "low": 0.34014054080211414,
+   "high": 0.8229343584574289,
+   "t": 4.668281687600855,
+   "before_costs": 0.6168524501726201,
+   "eras": [
+    0.3624266940854287,
+    1.0262724534023657,
+    0.5793344857813238
+   ],
+   "turnover": 18.868012255062062,
+   "passes": true,
+   "since_2009": 0.13201475229384244
+  },
+  {
+   "id": "R1",
+   "family": "Sector reversal",
+   "claim": "Sectors that lagged over 1 days bounce back",
+   "sharpe": -2.8710249769412495,
+   "low": -3.1840064208440535,
+   "high": -2.5860895993879547,
+   "t": -24.143192384841672,
+   "before_costs": -0.8574499524803292,
+   "eras": [
+    -2.2812616774793084,
+    -4.6434849021850555,
+    -2.54399315224309
+   ],
+   "turnover": 346.60010291790354,
+   "passes": false,
+   "since_2009": -2.647975699824363
+  },
+  {
+   "id": "R5",
+   "family": "Sector reversal",
+   "claim": "Sectors that lagged over 5 days bounce back",
+   "sharpe": -2.0046395577226916,
+   "low": -2.2461515356561,
+   "high": -1.6971935867085797,
+   "t": -16.631754579124,
+   "before_costs": -1.1328883831932286,
+   "eras": [
+    -1.9268315692618763,
+    -3.635675101310157,
+    -1.2524179619762639
+   ],
+   "turnover": 152.40536746004187,
+   "passes": false,
+   "since_2009": -1.4370508790114809
+  },
+  {
+   "id": "R10",
+   "family": "Sector reversal",
+   "claim": "Sectors that lagged over 10 days bounce back",
+   "sharpe": -1.7919216613796447,
+   "low": -2.0566392444005777,
+   "high": -1.5113139022242112,
+   "t": -14.217513043697213,
+   "before_costs": -1.1863760586378191,
+   "eras": [
+    -1.766105052532976,
+    -3.1615010649959308,
+    -1.1367563853951697
+   ],
+   "turnover": 105.65432487840013,
+   "passes": false,
+   "since_2009": -1.122642246749674
+  },
+  {
+   "id": "S126",
+   "family": "Sector momentum",
+   "claim": "Sectors that led over 126 days keep leading",
+   "sharpe": 0.04298756145011228,
+   "low": -0.24014350445632884,
+   "high": 0.3056821987969539,
+   "t": 0.3301642652300863,
+   "before_costs": 0.1373548498728762,
+   "eras": [
+    0.17983614451243818,
+    0.16806495879820252,
+    -0.14368090760582364
+   ],
+   "turnover": 16.172662632922496,
+   "passes": false,
+   "since_2009": -0.22559703842182477
+  },
+  {
+   "id": "S252",
+   "family": "Sector momentum",
+   "claim": "Sectors that led over 252 days keep leading",
+   "sharpe": 0.2695867983594009,
+   "low": -0.001621706426076141,
+   "high": 0.5576490211052129,
+   "t": 1.9911889318764306,
+   "before_costs": 0.3452603382155774,
+   "eras": [
+    0.17829533021668956,
+    0.4696778735284629,
+    0.255966390751961
+   ],
+   "turnover": 12.713446489971675,
+   "passes": false,
+   "since_2009": -0.0382747261596716
+  },
+  {
+   "id": "G30",
+   "family": "Regime gate",
+   "claim": "Leaving the S&P when P(stress) passes 30% adds return",
+   "sharpe": -0.04337591039752606,
+   "low": -0.2681070649383694,
+   "high": 0.18628564907537037,
+   "t": -0.37068529780408993,
+   "before_costs": 0.017174406862281673,
+   "eras": [
+    -0.02835101565720723,
+    -0.03761134670613755,
+    -0.07224535521967392
+   ],
+   "turnover": 15.044172999713219,
+   "passes": false,
+   "since_2009": 0.5825220384631998
+  },
+  {
+   "id": "G50",
+   "family": "Regime gate",
+   "claim": "Leaving the S&P when P(stress) passes 50% adds return",
+   "sharpe": -0.08880898657433815,
+   "low": -0.32346004051120314,
+   "high": 0.14972003050718455,
+   "t": -0.7435875929930905,
+   "before_costs": -0.030031633864235942,
+   "eras": [
+    -0.15705103679611654,
+    0.06491886024042005,
+    -0.1078434402127334
+   ],
+   "turnover": 14.900146974476627,
+   "passes": false,
+   "since_2009": 0.6814118700918104
+  },
+  {
+   "id": "G70",
+   "family": "Regime gate",
+   "claim": "Leaving the S&P when P(stress) passes 70% adds return",
+   "sharpe": -0.1798463130781783,
+   "low": -0.39809365701653066,
+   "high": 0.04645949112828127,
+   "t": -1.5094894245472836,
+   "before_costs": -0.12065464601319197,
+   "eras": [
+    -0.2379913378520759,
+    -0.23764421031295166,
+    -0.08836117889205682
+   ],
+   "turnover": 15.083452824777744,
+   "passes": false,
+   "since_2009": 0.554950510650718
+  },
+  {
+   "id": "VG",
+   "family": "Volatility timing",
+   "claim": "Holding less of the S&P when garch volatility is high adds return",
+   "sharpe": -0.1376288846325123,
+   "low": -0.34867125042931624,
+   "high": 0.07012525095458948,
+   "t": -1.2376182352896574,
+   "before_costs": -0.052651771362843984,
+   "eras": [
+    -0.07629094816403315,
+    0.028296899014796897,
+    -0.3892310440934153
+   ],
+   "turnover": 10.611333739468854,
+   "passes": false,
+   "since_2009": 0.3338854917300205
+  },
+  {
+   "id": "VS",
+   "family": "Volatility timing",
+   "claim": "Holding less of the S&P when simple volatility is high adds return",
+   "sharpe": -0.1108956024751226,
+   "low": -0.33503283016571145,
+   "high": 0.12894933713882575,
+   "t": -0.9343464642007206,
+   "before_costs": -0.06581203094839265,
+   "eras": [
+    -0.2410329071533265,
+    0.19284683190241123,
+    -0.21246448759309278
+   ],
+   "turnover": 6.624658103844977,
+   "passes": false,
+   "since_2009": 0.3209496855706281
+  },
+  {
+   "id": "M1",
+   "family": "Turn of month",
+   "claim": "The S&P drifts up around month end",
+   "sharpe": 0.5150297413970396,
+   "low": 0.3083512890030206,
+   "high": 0.7448373273666936,
+   "t": 4.394810185342717,
+   "before_costs": 0.6147269049550595,
+   "eras": [
+    0.6249863413801333,
+    0.6765660031499702,
+    0.3424581828764827
+   ],
+   "turnover": 23.9868798394035,
+   "passes": true,
+   "since_2009": -0.0009551835234583913
+  },
+  {
+   "id": "H80",
+   "family": "Shock clustering",
+   "claim": "Leaving the S&P when shock intensity is above its 80% quantile adds return",
+   "sharpe": -0.09436804692877548,
+   "low": -0.303292936132348,
+   "high": 0.12997792548528994,
+   "t": -0.8080633953790853,
+   "before_costs": -0.021239081738072065,
+   "eras": [
+    -0.28076431191044743,
+    -0.007389917105556345,
+    0.08851237770571338
+   ],
+   "turnover": 19.90177803269286,
+   "passes": false,
+   "since_2009": 0.32840774593596245
+  },
+  {
+   "id": "H90",
+   "family": "Shock clustering",
+   "claim": "Leaving the S&P when shock intensity is above its 90% quantile adds return",
+   "sharpe": -0.08466774886254005,
+   "low": -0.3078132494956779,
+   "high": 0.12466256910410597,
+   "t": -0.7439792288322248,
+   "before_costs": -0.026541178780949876,
+   "eras": [
+    -0.21280426071853178,
+    -0.05242538394306342,
+    0.05080538799220696
+   ],
+   "turnover": 13.512259822196729,
+   "passes": false,
+   "since_2009": 0.44589139799372285
+  }
+ ]
+}
