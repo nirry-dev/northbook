@@ -593,12 +593,13 @@ pub fn connect(world: Arc<Mutex<World>>, port: u16, symbol: String, wake: impl F
         .unwrap();
 }
 
-/// IBKR allows one new tick request for the same stock every 15 seconds. When each was last asked for, on any connection.
+/// IBKR allows one new tick request for the same stock every 15 seconds. When each was last asked for, on any connection
+/// to the same port.
 const TURN: Duration = Duration::from_millis(15_100);
-static ASKED: Mutex<BTreeMap<String, Instant>> = Mutex::new(BTreeMap::new());
+static ASKED: Mutex<BTreeMap<(u16, String), Instant>> = Mutex::new(BTreeMap::new());
 
-fn asked(symbol: &str) {
-    ASKED.lock().unwrap().insert(symbol.into(), Instant::now());
+fn asked(port: u16, symbol: &str) {
+    ASKED.lock().unwrap().insert((port, symbol.into()), Instant::now());
 }
 
 const LOST: &str = "The connection to IBKR was lost. Check that TWS or IB Gateway is still running";
@@ -644,7 +645,7 @@ fn stream(world: &Mutex<World>, port: u16, symbol: &str, stop: &AtomicBool, say:
             LOST.into()
         }
     };
-    let left = || TURN.saturating_sub(ASKED.lock().unwrap().get(symbol).map_or(TURN, |t| t.elapsed()));
+    let left = || TURN.saturating_sub(ASKED.lock().unwrap().get(&(port, symbol.to_string())).map_or(TURN, |t| t.elapsed()));
     while !left().is_zero() {
         if stop.load(Relaxed) {
             return Ok(());
@@ -652,7 +653,7 @@ fn stream(world: &Mutex<World>, port: u16, symbol: &str, stop: &AtomicBool, say:
         say(Link::Busy(format!("IBKR allows a new stream of {symbol} prices every 15 seconds. {} s to go", left().as_secs() + 1)));
         std::thread::sleep(Duration::from_millis(250));
     }
-    asked(symbol);
+    asked(port, symbol);
     let quotes = client.tick_by_tick(&c).bid_ask(IgnoreSize::No).map_err(bad)?;
     let (t0, pace) = (Instant::now(), take(world).pace);
     let clock = || t0.elapsed().as_secs_f64() * pace;
@@ -661,7 +662,7 @@ fn stream(world: &Mutex<World>, port: u16, symbol: &str, stop: &AtomicBool, say:
     while !stop.load(Relaxed) {
         // Counted from when the first request reached IBKR. The first quote proves that it has.
         if trades.is_none() && begun.is_some_and(|t| t.elapsed() > TURN) {
-            asked(symbol);
+            asked(port, symbol);
             // The all_last stream adds derivatives, combinations and average prices, which are not trades at this price.
             trades = Some(client.tick_by_tick(&c).last().map_err(bad)?);
         }
@@ -699,7 +700,7 @@ fn stream(world: &Mutex<World>, port: u16, symbol: &str, stop: &AtomicBool, say:
                         w.clock0 = time_of_day() - clock();
                         w.eng.say("IBKR", format!("Receiving {symbol} quotes{}", if stand_in { " from the stand-in gateway" } else { "" }));
                         begun = Some(Instant::now());
-                        asked(symbol);
+                        asked(port, symbol);
                     }
                     w.quote(clock(), b);
                     got = true;

@@ -739,7 +739,7 @@ fn stop_says_what_it_could_not_do_and_does_it_later() {
     let n = o.act(&signal(10.0));
     assert_eq!(state(&mut o, &n), (State::Refused, "TWS has lost its connection to IBKR".into()));
     o.stop("test");
-    assert_eq!(o.alarm.as_deref(), Some("IBKR can't be reached, so one order may still be open there. Cancel it in TWS, or connect again and Northbook does. test"));
+    assert_eq!(o.alarm.as_deref(), Some("TWS can't reach IBKR, so one order may still be open there. Northbook cancels it as soon as it can. test"));
     assert!(o.find(&k).unwrap().remarks().ends_with("IBKR can't be reached, so Northbook asks again once it can"));
     sent(&rx);
     o.link(false);
@@ -820,6 +820,14 @@ fn an_order_ibkr_still_has_is_never_written_off() {
     assert_eq!(state(&mut o, &k), (State::Working, String::new()));
     o.missing(&[k.clone()], true);
     assert_eq!(state(&mut o, &k), (State::Cancelled, "It is no longer open at IBKR".into()));
+    // Sent yesterday evening for today's open, or for a day that is over.
+    for (days, end) in [(0, State::Cancelled), (1, State::Expired)] {
+        let on = day(now() - days * 86_400).to_string();
+        let k = o.add(&signal(10.0), 20.0, State::Working, Some(("R5".into(), on)));
+        o.find(&k).unwrap().sent = now() - 86_400 * (days + 1);
+        o.missing(&[k.clone()], true);
+        assert_eq!(state(&mut o, &k).0, end);
+    }
 }
 
 #[test]
@@ -1480,7 +1488,7 @@ fn a_stop_during_an_outage_is_carried_out_after_it() {
     let n = fire(&w, Act::Buy, 0.1);
     assert_eq!(note(&w, &n), (State::Refused, "TWS has lost its connection to IBKR".into()));
     feed::take(&w).orders.stop("test");
-    assert!(feed::take(&w).orders.alarm.as_deref().unwrap().starts_with("IBKR can't be reached, so 2 orders may still be open there"));
+    assert!(feed::take(&w).orders.alarm.as_deref().unwrap().starts_with("TWS can't reach IBKR, so 2 orders may still be open there"));
     std::thread::sleep(Duration::from_secs(2));
     assert_eq!([&a, &h].map(|k| note(&w, k).0), [State::Working, State::Held]);
     g.steer("outage off");

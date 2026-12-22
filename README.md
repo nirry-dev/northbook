@@ -38,7 +38,7 @@ cargo build --release
 powershell -ExecutionPolicy Bypass -File install.ps1      # installs for this user; remove it in Settings > Apps
 cargo test                                                # parity with the Python lab, then every control
 cargo test --test feed -- --ignored                       # IBKR prices from the stand-in gateway, about 35 s
-cargo test --test orders -- --ignored                     # shares and options ordered from the stand-in gateway, about 15 s
+cargo test --test orders -- --ignored                     # shares and options ordered from the stand-in gateway, about a minute
 cargo test --test shots -- --ignored                      # pictures of every page, in target\shots
 target\release\northbook.exe 2082                         # replay one simulated day by number
 ```
@@ -57,8 +57,9 @@ A signal is an alert set to buy, sell, trade the 30-second forecast or close a p
 
 - **Shares or options.** With "Calls and puts" a buy signal buys a call and a sell signal buys a put, at the expiry and strike you choose. Options are never sold short, so the most a position can lose is what was paid. Practice uses model prices, since no free source quotes options live. It charges a fifth more movement than it expects, about what S&P 500 options have cost, and the spreads that 32 stocks and funds had in early 2024 (AAPL's are from October 2026, when they were wider).
 - **Better timing.** A buy or sell of shares can wait up to a minute until the 30-second forecast says the price is about to move against it. On two recorded days at the best US prices that saved 0.15¢ a share, averaged over 17 funds. On SPY and IWM it saved nothing that can be measured.
-- **Your limits** cover the size of one order and one position, orders a day and the day's loss. They are checked before anything is sent. Orders that reduce a position skip those limits.
-- **Every order is a limit order for the day**, written to `orders.jsonl` before it is sent. After a lost connection the app asks IBKR what happened and never sends anything twice.
+- **Your limits** cover the size of one order and one position, orders a day and the day's loss. They are checked before anything is sent. Orders that reduce a position skip those limits. Past the day's loss, open orders are cancelled too, and sales that close a position go on.
+- **Alerts that trade** watch the price and your own profit from the first live quote. Those that use the models wait until these have seen half an hour of prices. No position is opened on a price older than 30 seconds.
+- **Every order is a limit order for the day**, written to `orders.jsonl` before it is sent. After a lost connection the app asks IBKR what happened and never sends anything twice. A stop that can't reach IBKR says so, and goes out again once it can.
 - **Daily ideas** can also be saved as a basket file and imported in TWS by hand, which works for any account.
 
 Paper fills are IBKR's simulation. They don't show the queue, or what your own order does to the price.

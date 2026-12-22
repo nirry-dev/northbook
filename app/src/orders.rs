@@ -250,6 +250,11 @@ impl Order {
     pub fn pending(&self) -> f64 {
         (if self.state.open() { self.qty } else { self.said } - self.filled.max(self.counted)).max(0.0)
     }
+    /// Whether it was for today's session or a later one. IBKR lists no fills from the days before.
+    fn current(&self) -> bool {
+        let today = day(now());
+        self.basket.as_ref().map_or(day(self.sent) == today, |b| b.1 >= today.to_string())
+    }
     /// "40 of 100 filled at $20.00", when only a part has.
     pub fn part(&self) -> Option<String> {
         (self.filled > 0.0 && self.filled < self.qty - 1e-9).then(|| format!("{} of {} filled at {}", fmt::num(self.filled, 0), fmt::num(self.qty, 0), fmt::usd(self.paid / self.filled, 2)))
@@ -1028,10 +1033,11 @@ impl Orders {
         let keys: Vec<_> = self.list.iter().filter(|o| (matches!(o.state, State::Waiting | State::Pricing) || o.state.open()) && !(spare && o.closing)).map(|o| o.key.clone()).collect();
         let lost = keys.iter().filter(|k| !self.pull(k, "Cancelling: everything was stopped")).count();
         self.warn(why);
-        match lost {
-            0 => {}
-            1 => self.warn("IBKR can't be reached, so one order may still be open there. Cancel it in TWS, or connect again and Northbook does"),
-            n => self.warn(&format!("IBKR can't be reached, so {n} orders may still be open there. Cancel them in TWS, or connect again and Northbook does")),
+        let (n, it) = if lost == 1 { ("one order".to_string(), "it") } else { (format!("{lost} orders"), "them") };
+        if lost > 0 && self.cut {
+            self.warn(&format!("TWS can't reach IBKR, so {n} may still be open there. Northbook cancels {it} as soon as it can"));
+        } else if lost > 0 {
+            self.warn(&format!("IBKR can't be reached, so {n} may still be open there. Cancel {it} in TWS, or connect again and Northbook does"));
         }
     }
 
@@ -1125,7 +1131,7 @@ impl Orders {
             let Some(q) = self.find(k).filter(|q| q.state.open()).map(|q| q.clone()) else { continue };
             if !sure {
                 self.set(k, State::Unknown, if q.unwanted { q.note.as_str() } else { "IBKR doesn't list it yet. Northbook asks again in a few seconds" });
-            } else if day(q.sent) == day(now()) {
+            } else if q.current() {
                 self.finish(k, State::Cancelled, "It is no longer open at IBKR");
             } else {
                 self.finish(k, State::Expired, "It was for an earlier day. IBKR lists only today's fills, so check the account's history");
@@ -1135,7 +1141,7 @@ impl Orders {
 
     /// Whether IBKR has counted fills today that it has not reported.
     pub fn short(&self) -> bool {
-        self.list.iter().any(|o| o.said > o.filled + 1e-9 && day(o.sent) == day(now()))
+        self.list.iter().any(|o| o.said > o.filled + 1e-9 && o.current())
     }
 
     /// IBKR's list of everything the account holds, asked for at `asked`. It counts every fill but the latest.

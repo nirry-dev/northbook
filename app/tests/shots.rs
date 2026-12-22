@@ -2,8 +2,10 @@
 
 mod common;
 use common::*;
-use northbook::engine::Act;
+use northbook::engine::{Act, Metric, Rule};
+use northbook::feed::Source;
 use northbook::orders::{Held, Opt, Paper, Price, Route, Signal, State};
+use northbook::sim::Book;
 use northbook::ui::Tab;
 
 /// A paper account with a few orders in each state.
@@ -106,6 +108,32 @@ fn shots() {
             let mut r = w.eng.rules.clone();
             (r[0].act, r[0].lots, r[2].act, r[2].on) = (Act::Follow, 3.0, Act::Close, true);
             w.eng.set_rules(r);
+        }),
+        ("alerts-early", |h| {
+            tab(h, Tab::Alerts);
+            let mut w = h.state().world.lock().unwrap();
+            w.go_live(Source::Ib { symbol: "SPY".into(), stand_in: false }, 71_590.0);
+            let r = |metric, above, level, act| Rule { on: true, metric, above, level, act, lots: 1.0 };
+            w.eng.set_rules(vec![r(Metric::Price, false, 712.0, Act::Close), r(Metric::Stress, true, 60.0, Act::Tell), r(Metric::YourPnl, false, -200.0, Act::Close)]);
+            w.orders.route = Route::Send;
+            w.quote(0.0, Book { pb: 71_589.0, qb: 3.0, pa: 71_591.0, qa: 3.0 });
+            w.pass(100.0);
+            w.heard -= std::time::Duration::from_secs(45);
+        }),
+        ("orders-trouble", |h| {
+            tab(h, Tab::Orders);
+            account(h);
+            let mut w = h.state().world.lock().unwrap();
+            let o = &mut w.orders;
+            // A closing sale half filled, then TWS loses IBKR and everything is stopped.
+            (o.route, o.send) = (Route::Send, Some(std::sync::mpsc::Sender::clone(&Box::leak(Box::new(std::sync::mpsc::channel())).0)));
+            o.close("SPY", "Price went below $712.00, now $711.98", Price::Ibkr, 711.97, 711.98);
+            let k = o.list.iter().rev().find(|q| q.closing && q.opt.is_none()).map(|q| q.key.clone());
+            if let Some(k) = k {
+                o.fill(&k, "e1", 3.0, 711.97);
+            }
+            o.link(true);
+            o.stop("You stopped everything");
         }),
         ("m0", |h| h.state_mut().desk.pick = Some(0)),
         ("m1", |h| h.state_mut().desk.pick = Some(1)),
