@@ -24,21 +24,42 @@ This is a research tool, not investment advice.
 | Ideas | Change costs, hedge, luck bar and years, and see which of the 31 verdicts hold |
 | Execution | Plan the sale of a large position and test it on up to 1,000 simulated days |
 | Costs | Price a trade at IBKR Canada and see which checks would stop an order |
-| Alerts | Set limits that tell you, stop the market maker or pause the market |
+| Alerts | Set limits that tell you, stop the market maker, pause the market or place a trade |
+| Orders | Decide what happens when a signal fires, answer waiting orders, set your limits, trade the lab's daily ideas on paper |
 
-Keys: Space plays and pauses, B and S buy and sell, Esc closes a model, Ctrl+1 to Ctrl+5 switch pages.
+Keys: Space plays and pauses, B and S buy and sell, Esc closes a model, Ctrl+1 to Ctrl+6 switch pages.
 
-It reads prices from paper accounts only and contains no code that sends an order. Held-back years are included only for the one idea whose held-back years were opened.
+It connects to IBKR **paper accounts only**, for prices and for orders. Held-back years are included only for the one idea whose held-back years were opened.
 
 ```powershell
 cd app
 cargo build --release
 powershell -ExecutionPolicy Bypass -File install.ps1      # installs for this user; remove it in Settings > Apps
 cargo test                                                # parity with the Python lab, then every control
-cargo test --test feed -- --ignored                       # IBKR connection against the stand-in gateway, about 35 s
+cargo test --test feed -- --ignored                       # IBKR prices from the stand-in gateway, about 35 s
+cargo test --test orders -- --ignored                     # shares and options ordered from the stand-in gateway, about 15 s
 cargo test --test shots -- --ignored                      # pictures of every page, in target\shots
 target\release\northbook.exe 2082                         # replay one simulated day by number
 ```
+
+### From a signal to an order
+
+A signal is an alert set to buy, sell, trade the 30-second forecast or close a position, or one of the lab's daily ideas. The Orders page decides where it goes:
+
+| Route | What happens |
+|---|---|
+| Only tell me | The signal is written down |
+| Practise in this app | Filled inside the app at the current quote |
+| Ask me each time | The order waits two minutes for your yes, then goes to the paper account |
+| Leave it in TWS | The order appears in TWS unsent, and you press Transmit there |
+| Send it at once | The order goes to the paper account when it passes every check. This turns itself off each time the app starts |
+
+- **Shares or options.** With "Calls and puts" a buy signal buys a call and a sell signal buys a put, at the expiry and strike you choose. Options are never sold short, so the most a position can lose is what was paid. Practice uses model prices, since no free source quotes options live.
+- **Your limits** cover the size of one order and one position, orders a day and the day's loss. They are checked before anything is sent. Orders that reduce a position skip those limits.
+- **Every order is a limit order for the day**, written to `orders.jsonl` before it is sent. After a lost connection the app asks IBKR what happened and never sends anything twice.
+- **Daily ideas** can also be saved as a basket file and imported in TWS by hand, which works for any account.
+
+Paper fills are IBKR's simulation. They don't show the queue, or what your own order does to the price.
 
 Settings are kept in `%LOCALAPPDATA%\Northbook`. After redoing the research, run `python -m northbook.terminal.export_app` and `python tests/export_parity.py`, then build again.
 
@@ -49,7 +70,7 @@ Set up once, with Python 3.12 or later:
 ```powershell
 python -m venv .venv
 .venv\Scripts\python.exe -m pip install -e .[dev]
-.venv\Scripts\python.exe -m northbook.lab.prices --source yahoo     # downloaded prices are not in the repository
+.venv\Scripts\python.exe -m northbook.lab.prices --source ibkr      # or tiingo; prices are not in the repository
 ```
 
 Then:
@@ -65,7 +86,7 @@ Add `?replay` to the address to see the recorded session instead of the live one
 ### Connecting IBKR
 
 1. Install IB Gateway 10.51 or later and sign in to the **paper** account yourself. Nothing here asks for or stores a password.
-2. In Configure > Settings > API, turn on socket clients, keep "Read-Only API" on, and use port 4002.
+2. In Configure > Settings > API, turn on socket clients and use port 4002. Keep "Read-Only API" on unless you want the app to place paper orders.
 3. Start the server with `--feed ibkr`. The panels need about 31 minutes of quotes during US market hours before they fill in.
 
 Tick-by-tick quotes need a US market-data subscription. A default account can stream about two symbols at once.
@@ -80,11 +101,12 @@ To try the connection without an account, start the stand-in gateway, then the s
 ### Redo the research
 
 ```powershell
-.venv\Scripts\python.exe -m northbook.lab.prices --source ibkr      # or yahoo
+.venv\Scripts\python.exe -m northbook.lab.prices --source ibkr      # or tiingo, with a free key
 .venv\Scripts\python.exe -m northbook.lab.campaign                  # daily ideas and calibration, about 4 min
 .venv\Scripts\python.exe -m northbook.lab.book                      # order-book ideas, about 20 s
 .venv\Scripts\python.exe audit\verify.py                            # independent recomputation, exits 1 on any mismatch
 .venv\Scripts\python.exe -m northbook.terminal.build                # rebuild the page's data
+.venv\Scripts\python.exe -m northbook.lab.signal --update           # what each daily idea wants at the next open
 ```
 
 ## Layout
@@ -104,12 +126,12 @@ To try the connection without an account, start the stand-in gateway, then the s
 
 - API orders for anything listed on a Canadian exchange are refused before they are sent, because IBKR Canada does not accept them.
 - Orders go only to paper ports and paper (`DU`) accounts, as limit orders for whole shares, up to US$25,000. There is no short selling in cash, TFSA or RRSP accounts.
-- The terminal's connection is read-only and has no order code. The shadow market maker is a calculation.
+- The web page's connection is read-only and has no order code. The desktop app's price connection is too; its orders use a second one that refuses any account that isn't a paper account. The shadow market maker is a calculation.
 - Requests are paced to IBKR's published history and tick limits.
 
 ## What to doubt
 
-- **No real gateway has been used.** Both connections, Python and Rust, were tested only against the stand-in, which speaks IBKR's message format. Prices are from Yahoo Finance.
+- **No real gateway has been used.** Both connections, Python and Rust, were tested only against the stand-in, which speaks IBKR's message format. The daily study used Yahoo Finance prices, and Yahoo's terms for Canada forbid automated downloads without its permission. Use IBKR or Tiingo to repeat it.
 - **One pass rule changed after results were seen.** The first luck test (a deflated Sharpe ratio of 0.95) found only 8% of planted edges with a Sharpe of 1.6. Its replacement compares each idea with the best of 31 in simulated no-edge markets. That change let G50 reach the held-back years. See `AMENDMENTS` in `lab/registry.py`.
 - **The overfit test was too easy.** Over all 31 ideas the probability of overfitting is 6%. Among the 14 with a positive Sharpe it is 35%, which would fail the 20% limit.
 - **The market hedge flatters.** It is a trailing one-year beta, so it lags after crashes, and it is free. Use a hedge known at the open and charge for it before trusting any gated S&P idea.

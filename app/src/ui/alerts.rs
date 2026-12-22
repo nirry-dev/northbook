@@ -1,6 +1,7 @@
 //! Rules that watch the market for you, and a record of what happened.
 
 use super::theme::*;
+use super::orders::amount;
 use crate::engine::{Act, Metric, Rule};
 use crate::feed::World;
 use crate::fmt::*;
@@ -8,9 +9,9 @@ use eframe::egui::*;
 
 pub fn defaults() -> Vec<Rule> {
     vec![
-        Rule { on: true, metric: Metric::Stress, above: true, level: 60.0, act: Act::Tell },
-        Rule { on: true, metric: Metric::MakerPnl, above: false, level: -1000.0, act: Act::StopQuoting },
-        Rule { on: false, metric: Metric::Shortfall, above: true, level: 120.0, act: Act::Pause },
+        Rule { on: true, metric: Metric::Stress, above: true, level: 60.0, act: Act::Tell, lots: 1.0 },
+        Rule { on: true, metric: Metric::MakerPnl, above: false, level: -1000.0, act: Act::StopQuoting, lots: 1.0 },
+        Rule { on: false, metric: Metric::Shortfall, above: true, level: 120.0, act: Act::Pause, lots: 1.0 },
     ]
 }
 
@@ -30,6 +31,9 @@ pub fn show(ui: &mut Ui, w: &mut World, s: &mut Alerts) {
             let n = w.eng.rules.iter().filter(|r| r.on).count();
             ui.label(head(match n { 0 => "No alerts are on.".to_string(), 1 => "One alert is watching the market.".into(), n => format!("{n} alerts are watching the market.") }, 22.0));
             ui.label(dim("Each one fires once when its limit is crossed. It can fire again after the value has been back inside for a minute."));
+            if w.eng.rules.iter().any(|r| r.on && r.act.trades()) {
+                ui.label(dim(format!("Alerts that trade follow the Orders page, now set to: {}.", w.orders.route.name().to_lowercase())));
+            }
             ui.add_space(8.0);
             rules(ui, w);
             ui.add_space(6.0);
@@ -66,11 +70,20 @@ fn rules(ui: &mut Ui, w: &mut World) {
                 }))
                 .on_hover_text("Drag, or click to type");
                 ui.label(dim("then"));
-                ComboBox::from_id_salt("act").width(140.0).selected_text(r.act.name()).show_ui(ui, |ui| {
+                ComboBox::from_id_salt("act").width(160.0).height(260.0).selected_text(r.act.name()).show_ui(ui, |ui| {
                     for a in Act::ALL {
                         ui.selectable_value(&mut r.act, a, a.name());
                     }
                 });
+                if r.act.trades() && r.act != Act::Close {
+                    let (a, options) = (r.act, w.orders.with.options);
+                    ui.add_sized([96.0, 30.0], DragValue::new(&mut r.lots).speed(0.05).range(1.0..=100.0).custom_formatter(move |v, _| amount(a, options, v.round())).custom_parser(move |s| {
+                        let n: f64 = s.chars().filter(|c| c.is_ascii_digit() || *c == '.').collect::<String>().parse().ok()?;
+                        Some((if options { n } else { n / 100.0 }).round().max(1.0))
+                    }))
+                    .on_hover_text("Drag, or click to type. The Orders page decides where it goes");
+                    r.lots = r.lots.round();
+                }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui.button("Remove").clicked() {
                         drop = Some(i);
@@ -88,7 +101,7 @@ fn rules(ui: &mut Ui, w: &mut World) {
     }
     ui.add_space(2.0);
     if ui.add_enabled(list.len() < 8, Button::new("Add an alert")).clicked() {
-        list.push(Rule { on: true, metric: Metric::Position, above: true, level: 600.0, act: Act::Tell });
+        list.push(Rule { on: true, metric: Metric::Position, above: true, level: 600.0, act: Act::Tell, lots: 1.0 });
     }
     if list != w.eng.rules {
         w.eng.set_rules(list);

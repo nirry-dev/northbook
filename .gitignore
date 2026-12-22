@@ -11,4 +11,14 @@ __pycache__/
 # Downloaded prices, and the audit files made from them: the provider's data, not ours to pass on.
 # python -m northbook.lab.prices --source yahoo, then python -m northbook.lab.campaign
 data/*.parquet
+data/signal.json
 runs/audit_*.npz
+
+# Collected market data. The part that may be shared is on the research branch.
+data/iex/
+data/iex_try/
+data/kraken/
+data/tapes/
+data/replay/
+data/public/
+data/*.txt

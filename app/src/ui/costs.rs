@@ -38,7 +38,7 @@ impl Costs {
     }
 }
 
-fn number(ui: &mut Ui, name: &str, v: &mut f64, prefix: &str, dp: usize, speed: f64, range: std::ops::RangeInclusive<f64>) {
+pub fn number(ui: &mut Ui, name: &str, v: &mut f64, prefix: &str, dp: usize, speed: f64, range: std::ops::RangeInclusive<f64>) {
     ui.horizontal(|ui| {
         let l = ui.label(name);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

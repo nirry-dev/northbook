@@ -1,11 +1,13 @@
 //! The ten models running online from one stream of quotes and trades. Port of terminal/engine.py.
 //!
 //! Two shadow market makers run side by side on the same market: one with the user's settings, one
-//! with the defaults, so every change has something to be judged against. Neither sends orders.
+//! with the defaults, so every change has something to be judged against. Neither sends orders. A rule
+//! that asks for a trade only says so here; `World::react` decides what becomes of it.
 
 use crate::math::*;
 use crate::models::*;
 use crate::mt::Mt;
+use crate::options;
 use crate::rules::Fees;
 use crate::sim::Book;
 use serde::{Deserialize, Serialize};
@@ -180,6 +182,27 @@ pub struct Account {
     pub cash: f64,
     pub fees: f64,
     pub fills: Vec<(f64, f64, f64)>,
+    pub opts: Vec<Lot>,
+    /// What the options are worth now, in dollars.
+    pub opt: f64,
+}
+
+/// Practice options, priced by the model since no market quotes them here.
+#[derive(Clone, Copy, Debug)]
+pub struct Lot {
+    pub call: bool,
+    pub strike: f64,
+    /// Days to expiry when bought, and when that was.
+    pub days: f64,
+    pub t: f64,
+    pub n: f64,
+}
+
+impl Lot {
+    /// Model value in dollars a share. `mid` is in cents and `vol` is yearly.
+    pub fn worth(&self, t: f64, mid: f64, vol: f64) -> options::Greeks {
+        options::price(mid / 100.0, self.strike, (self.days - (t - self.t) / 86400.0) / 365.0, vol, self.call)
+    }
 }
 
 impl Account {
@@ -189,8 +212,11 @@ impl Account {
         self.fees += Fees::TIERED.order(lots.abs() * 100.0, px / 100.0, lots < 0.0, true);
         self.fills.push((t, lots, px));
     }
+    pub fn mark(&mut self, t: f64, mid: f64, vol: f64) {
+        self.opt = self.opts.iter().map(|o| 100.0 * o.n * o.worth(t, mid, vol).price).sum();
+    }
     pub fn net(&self, mid: f64) -> f64 {
-        self.cash + self.q * mid - self.fees
+        self.cash + self.q * mid + self.opt - self.fees
     }
 }
 
@@ -237,15 +263,28 @@ pub enum Act {
     Tell,
     StopQuoting,
     Pause,
+    Buy,
+    Sell,
+    /// Buy if the forecast is up, sell if it is down.
+    Follow,
+    Close,
 }
 
 impl Act {
-    pub const ALL: [Act; 3] = [Act::Tell, Act::StopQuoting, Act::Pause];
+    pub const ALL: [Act; 7] = [Act::Tell, Act::StopQuoting, Act::Pause, Act::Buy, Act::Sell, Act::Follow, Act::Close];
+    /// A signal to trade, handled by the route on the Orders page.
+    pub fn trades(self) -> bool {
+        matches!(self, Act::Buy | Act::Sell | Act::Follow | Act::Close)
+    }
     pub fn name(self) -> &'static str {
         match self {
             Act::Tell => "tell me",
             Act::StopQuoting => "stop quoting",
             Act::Pause => "pause the market",
+            Act::Buy => "buy",
+            Act::Sell => "sell",
+            Act::Follow => "trade the forecast",
+            Act::Close => "close my position",
         }
     }
 }
@@ -257,6 +296,21 @@ pub struct Rule {
     pub above: bool,
     pub level: f64,
     pub act: Act,
+    /// Hundreds of shares, or option contracts, for a rule that trades.
+    #[serde(default = "one")]
+    pub lots: f64,
+}
+
+fn one() -> f64 {
+    1.0
+}
+
+/// A rule that wants a trade.
+#[derive(Clone, Debug)]
+pub struct Fired {
+    pub act: Act,
+    pub lots: f64,
+    pub why: String,
 }
 
 #[derive(Clone, Debug)]
@@ -410,6 +464,7 @@ pub struct Engine {
     tripped: Vec<Option<usize>>,
     alerts: u64,
     pub pause: bool,
+    pub fired: Vec<Fired>,
     pub log: VecDeque<Note>,
     pub signed: usize,
     rng: Mt,
@@ -425,7 +480,7 @@ impl Engine {
             x: 0.0, p: 0.0, bars: vec![], sig: vec![], rv: vec![], reg: vec![], var: 0.0, state: [1.0, 0.0, 0.0], k: 1.5, w: [0.0; 4], fr2: 0.0, typical: 15.0,
             edge: Edge::sceptic(), raw: Edge::sceptic(), marked: 0, ew: 0.0, cap: 9.0, tail: None, sale: None, kyle: Slope::default(), kyle_xy: Default::default(),
             ofi: Slope::default(), ofi_next: Slope::default(), ofi_xy: Default::default(), quotes: Quotes::default(), tripped: vec![None; rules.len()], rules, alerts: 0,
-            pause: false, log: VecDeque::new(), signed: 0, rng: Mt::new(1),
+            pause: false, fired: vec![], log: VecDeque::new(), signed: 0, rng: Mt::new(1),
         }
     }
 
@@ -451,6 +506,11 @@ impl Engine {
 
     pub fn mid(&self) -> f64 {
         self.book.map_or(f64::NAN, |b| b.mid())
+    }
+
+    /// The volatility model's forecast as a yearly rate. This session's moves, stretched to a year.
+    pub fn vol(&self) -> f64 {
+        options::yearly(self.var.sqrt(), self.mid()).clamp(0.02, 3.0)
     }
 
     /// Set both shadow makers back to zero and start the comparison again.
@@ -590,6 +650,8 @@ impl Engine {
         if self.garch.is_some() && self.hmm.is_some() {
             self.policy(t, mid, alpha);
         }
+        let vol = self.vol();
+        self.you.mark(t as f64, mid, vol);
         let h = &mut self.h;
         h.bid.push(self.quotes.bid.unwrap_or(f64::NAN));
         h.ask.push(self.quotes.ask.unwrap_or(f64::NAN));
@@ -814,8 +876,12 @@ impl Engine {
                         self.pause = true;
                         ". Market paused"
                     }
+                    _ => "",
                 };
                 let text = format!("{} is {}, {} your {} limit{done}", r.metric.name(), val(v), if r.above { "above" } else { "below" }, val(r.level));
+                if r.act.trades() {
+                    self.fired.push(Fired { act: r.act, lots: r.lots, why: text.clone() });
+                }
                 self.note("Alert", text, Some(self.alerts));
             }
             if hit {

@@ -33,7 +33,7 @@ macro_rules! w {
 #[test]
 fn tabs_by_click_and_key() {
     let mut h = open(SIZE, 1);
-    for (t, name) in [(Tab::Ideas, "Ideas"), (Tab::Execution, "Execution"), (Tab::Costs, "Costs"), (Tab::Alerts, "Alerts"), (Tab::Desk, "Desk")] {
+    for (t, name) in [(Tab::Ideas, "Ideas"), (Tab::Execution, "Execution"), (Tab::Costs, "Costs"), (Tab::Alerts, "Alerts"), (Tab::Orders, "Orders"), (Tab::Desk, "Desk")] {
         click(&mut h, name);
         assert_eq!(h.state().tab, t);
     }
@@ -306,9 +306,9 @@ fn alerts_fire_once_and_act() {
     assert_eq!(w!(h).eng.rules.len(), 1);
     let px = w!(h).eng.mid() / 100.0;
     w!(h).eng.set_rules(vec![
-        Rule { on: true, metric: Metric::Price, above: false, level: px - 0.15, act: Act::Pause },
-        Rule { on: true, metric: Metric::Price, above: false, level: px - 0.10, act: Act::StopQuoting },
-        Rule { on: false, metric: Metric::Price, above: true, level: 0.0, act: Act::StopQuoting },
+        Rule { on: true, metric: Metric::Price, above: false, level: px - 0.15, act: Act::Pause, lots: 1.0 },
+        Rule { on: true, metric: Metric::Price, above: false, level: px - 0.10, act: Act::StopQuoting, lots: 1.0 },
+        Rule { on: false, metric: Metric::Price, above: true, level: 0.0, act: Act::StopQuoting, lots: 1.0 },
     ]);
     w!(h).shock();
     run(&mut h, 200.0);
@@ -329,7 +329,7 @@ fn alerts_fire_once_and_act() {
 #[test]
 fn connecting_without_ibkr_explains_itself() {
     let mut h = open(SIZE, 1);
-    click(&mut h, "Connect IBKR");
+    click(&mut h, "Prices");
     click(&mut h, "TWS, paper");
     // Port 9 stands in for "nothing is running".
     northbook::feed::connect(h.state().world.clone(), 9, "SPY".into(), || ());
@@ -353,7 +353,7 @@ fn a_whole_day_ends_cleanly() {
     let (over, now) = { let w = w.lock().unwrap(); (w.over, w.eng.now) };
     assert!(over && now > 23000);
     h.get_by_label("Simulated market, closed");
-    for t in [Tab::Ideas, Tab::Execution, Tab::Costs, Tab::Alerts, Tab::Desk] {
+    for t in [Tab::Ideas, Tab::Execution, Tab::Costs, Tab::Alerts, Tab::Orders, Tab::Desk] {
         tab(&mut h, t);
     }
     click(&mut h, "New day");
@@ -413,4 +413,56 @@ fn frames_are_quick() {
     }
     println!("desk frame {desk:.1} ms, re-judging 31 ideas {judge:.1} ms, slowest engine second {worst:.1} ms");
     assert!(desk < 40.0 && judge < 120.0 && worst < 60.0);
+}
+
+#[test]
+fn the_orders_page_sets_the_route_and_limits() {
+    use northbook::orders::{Limits, Route, State};
+    let mut h = open(SIZE, 1);
+    h.key_press_modifiers(Modifiers::CTRL, Key::Num6);
+    h.run_steps(2);
+    assert_eq!(h.state().tab, Tab::Orders);
+    for r in [Route::Practice, Route::Ask, Route::Hold, Route::Send, Route::Tell] {
+        click(&mut h, r.name());
+        assert_eq!(w!(h).orders.route, r);
+    }
+    click(&mut h, "Calls and puts");
+    click(&mut h, "60 days");
+    click(&mut h, "2% out");
+    let with = w!(h).orders.with;
+    assert_eq!((with.options, with.days, with.away), (true, 60, 0.02));
+    click(&mut h, "Shares");
+    click(&mut h, "Skip trades that can't cover costs");
+    assert!(!w!(h).orders.with.options && !w!(h).orders.limits.worth);
+    assert_eq!(Limits { worth: true, ..w!(h).orders.limits }, Limits::default());
+    // A waiting order can be skipped here, or from the bar on any other page, but not sent without an account.
+    click(&mut h, Route::Ask.name());
+    let ask = |h: &mut H| {
+        let s = northbook::orders::Signal { symbol: "SPY".into(), shares: 100.0, why: "test".into(), price: northbook::orders::Price::Ibkr, bid: 20.0, ask: 20.01, edge: None };
+        let k = w!(h).orders.add(&s, 20.03, State::Waiting, None);
+        h.run_steps(3);
+        k
+    };
+    let k = ask(&mut h);
+    h.get_by_label("One order is waiting for you.");
+    click(&mut h, "Send");
+    assert_eq!(w!(h).orders.find(&k).unwrap().state, State::Waiting);
+    click(&mut h, "Skip");
+    assert_eq!(w!(h).orders.find(&k).unwrap().state, State::Skipped);
+    let k = ask(&mut h);
+    tab(&mut h, Tab::Costs);
+    h.get_by_label("Buy 100 SPY at $20.03 or less");
+    click(&mut h, "Skip");
+    assert_eq!(w!(h).orders.find(&k).unwrap().state, State::Skipped);
+    // The stop button turns the account route off and says so on every page.
+    tab(&mut h, Tab::Orders);
+    click(&mut h, "Stop everything");
+    assert_eq!(w!(h).orders.route, Route::Tell);
+    click(&mut h, "Dismiss");
+    assert!(w!(h).orders.alarm.is_none());
+    click(&mut h, "Daily ideas");
+    assert!(h.state().orders.daily);
+    click(&mut h, "Live signals");
+    click(&mut h, "Set one up");
+    assert_eq!(h.state().tab, Tab::Alerts);
 }

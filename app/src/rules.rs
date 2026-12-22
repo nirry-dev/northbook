@@ -1,5 +1,5 @@
 //! What an IBKR Canada account may do through the API, and what it costs. Port of ibkr/rules.py.
-//! This app has no code that sends an order; the checks here explain what would happen to one.
+//! The Costs page tries these checks on an order you describe. orders.rs runs them on every real one.
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Fees {

@@ -6,7 +6,9 @@ use super::tiles;
 use crate::engine::{Engine, Maker, PARENT};
 use crate::feed::{Link, Source, WARM, World};
 use crate::fmt::*;
+use crate::tape;
 use eframe::egui::{self, *};
+use std::path::PathBuf;
 
 pub struct Desk {
     /// The open model, or none for the market chart.
@@ -14,11 +16,16 @@ pub struct Desk {
     pub window: usize,
     pub lots: f64,
     pub connect: bool,
+    /// Recorded days on this computer, looked up when the dialog opens.
+    tapes: Option<Vec<(PathBuf, tape::Head)>>,
+    day: String,
+    symbol: String,
+    bad: String,
 }
 
 impl Default for Desk {
     fn default() -> Self {
-        Desk { pick: None, window: 900, lots: 5.0, connect: false }
+        Desk { pick: None, window: 900, lots: 5.0, connect: false, tapes: None, day: String::new(), symbol: "SPY".into(), bad: String::new() }
     }
 }
 
@@ -72,7 +79,7 @@ pub fn show(ui: &mut Ui, w: &mut World, d: &mut Desk, port: &mut u16) {
 fn transport(ui: &mut Ui, w: &mut World, d: &mut Desk) {
     let sim = w.src == Source::Sim;
     ui.horizontal(|ui| {
-        if sim {
+        if !w.src.live() {
             let label = if w.play { "Pause" } else { "Play" };
             let b = Button::new(RichText::new(label).font(strong(14.5))).min_size(vec2(70.0, 30.0));
             if ui.add_enabled(!w.over && w.eng.ready(), b).on_hover_text("Space").clicked() {
@@ -91,7 +98,7 @@ fn transport(ui: &mut Ui, w: &mut World, d: &mut Desk) {
             ui.label(format!("{name}, {} sure", pct(s[i], 0))).on_hover_text("What the hidden Markov model makes of the last minutes");
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if ui.button(if sim { "Connect IBKR" } else { "Prices" }).on_hover_text("Choose where prices come from").clicked() {
+            if ui.button("Prices").on_hover_text("Choose where prices come from").clicked() {
                 d.connect = true;
             }
             if sim {
@@ -111,13 +118,13 @@ fn transport(ui: &mut Ui, w: &mut World, d: &mut Desk) {
 fn warming(ui: &mut Ui, w: &World) {
     ui.add_space(ui.available_height() * 0.3);
     ui.vertical_centered(|ui| {
-        let live = w.src != Source::Sim;
+        let live = w.src.live();
         ui.label(head(if live { "Collecting prices for the first fit" } else { "Running the first half hour" }, 22.0));
         ui.add_space(4.0);
         ui.label(dim(if live {
             format!("The models need {} minutes of prices. {} minutes in.", WARM / 60, w.eng.now / 60)
         } else {
-            "The models need 31 minutes of prices before they say anything.".into()
+            "The models need 31 minutes of prices before they say anything.".to_string()
         }));
         ui.add_space(12.0);
         ui.add(ProgressBar::new(w.warm()).desired_width(340.0).desired_height(6.0).fill(TEAL));
@@ -132,7 +139,7 @@ fn market(ui: &mut Ui, w: &World, d: &mut Desk, height: f32) {
     ui.horizontal(|ui| {
         let name = match &w.src {
             Source::Sim => "Simulated stock".to_string(),
-            Source::Ib { symbol, .. } => symbol.clone(),
+            Source::Tape { symbol, .. } | Source::Ib { symbol, .. } => symbol.clone(),
         };
         ui.label(head(name, 22.0));
         ui.label(RichText::new(usd(e.mid() / 100.0, 3)).font(strong(22.0)));
@@ -270,7 +277,11 @@ fn maker(ui: &mut Ui, w: &mut World) {
 
 fn practice(ui: &mut Ui, w: &mut World, d: &mut Desk) {
     ui.label(head("Practice trading", 17.0));
-    ui.label(small(if w.src == Source::Sim { "Your orders move the simulated market. Nothing is sent to IBKR." } else { "Filled on paper inside this app at the live quote. Nothing is sent to IBKR." }));
+    ui.label(small(match w.src {
+        Source::Sim => "Your orders move the simulated market. Nothing is sent to IBKR.",
+        Source::Tape { .. } => "Filled inside this app at the recorded quote. Nothing is sent to IBKR.",
+        Source::Ib { .. } => "Filled inside this app at the live quote. Nothing is sent to IBKR.",
+    }));
     ui.add_space(2.0);
     choose(ui, &mut d.lots, &[(1.0, "100"), (5.0, "500"), (20.0, "2,000"), (100.0, "10,000")]);
     let Some(b) = w.eng.book else { return };
@@ -290,14 +301,23 @@ fn practice(ui: &mut Ui, w: &mut World, d: &mut Desk) {
     let you = &w.eng.you;
     let net = you.net(mid);
     pair(ui, "Your position", format!("{} shares", num(100.0 * you.q, 0)), INK);
+    let options: f64 = you.opts.iter().map(|o| o.n).sum();
+    if options > 0.0 {
+        pair(ui, "Your options", format!("{} worth {}", num(options, 0), usd(you.opt, 0)), INK);
+    }
     pair(ui, "Your profit after fees", usd(net, 2), tone(net));
     if let Some(o) = w.last_order {
         let n = 100.0 * o.lots.abs();
         ui.label(small(format!("{} {} at {}. That cost {}, or {}¢ a share, against the mid price.", if o.lots > 0.0 { "Bought" } else { "Sold" }, num(n, 0), usd(o.px / 100.0, 3), usd(o.cost, 2), num(100.0 * o.cost / n, 2))));
     }
     let q = you.q;
-    if ui.add_enabled(can && q != 0.0, Button::new("Close your position")).clicked() {
-        w.order(-q);
+    if ui.add_enabled(can && (q != 0.0 || options > 0.0), Button::new("Close your position")).clicked() {
+        if q != 0.0 {
+            w.order(-q);
+        }
+        if options > 0.0 {
+            w.sell_options();
+        }
     }
 }
 
@@ -305,11 +325,12 @@ fn connect(ui: &mut Ui, w: &mut World, d: &mut Desk, port: &mut u16) {
     let ctx = ui.ctx().clone();
     let key = Id::unique("symbol");
     let mut sym: String = ctx.data(|q| q.get_temp(key)).unwrap_or("SPY".into());
+    let tapes = d.tapes.get_or_insert_with(|| tape::found(tape::folder())).clone();
     let m = Modal::new(Id::unique("connect")).show(&ctx, |ui| {
         ui.set_width(430.0);
         ui.label(head("Where prices come from", 20.0));
         ui.add_space(4.0);
-        ui.label(dim("Use the built-in simulator, or live ticks from TWS or IB Gateway on this computer. Northbook reads prices from paper accounts only, and has no way to send an order."));
+        ui.label(dim("Use the built-in simulator, a recorded day, or live ticks from TWS or IB Gateway on this computer. Northbook only connects to paper accounts."));
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             let l = ui.label("US stock or fund");
@@ -344,6 +365,7 @@ fn connect(ui: &mut Ui, w: &mut World, d: &mut Desk, port: &mut u16) {
                 w.wish = Some((*port, sym.trim().to_string()));
             }
             if (busy || w.src != Source::Sim) && ui.button("Use the simulator").clicked() {
+                d.bad.clear();
                 if w.src == Source::Sim { w.disconnect() } else { w.new_day(w.seed) }
                 d.connect = false;
             }
@@ -351,9 +373,54 @@ fn connect(ui: &mut Ui, w: &mut World, d: &mut Desk, port: &mut u16) {
                 d.connect = false;
             }
         });
+        if tapes.is_empty() {
+            return;
+        }
+        rule(ui);
+        ui.label("Or replay a real day");
+        ui.horizontal(|ui| {
+            let mut days: Vec<&str> = tapes.iter().map(|t| t.1.day.as_str()).collect();
+            days.dedup();
+            if !days.contains(&d.day.as_str()) {
+                d.day = days[0].into();
+            }
+            ComboBox::from_id_salt("tape-day").width(120.0).selected_text(date(&d.day)).show_ui(ui, |ui| {
+                for v in days {
+                    ui.selectable_value(&mut d.day, v.into(), date(v));
+                }
+            });
+            let on: Vec<_> = tapes.iter().filter(|t| t.1.day == d.day).collect();
+            if !on.iter().any(|t| t.1.symbol == d.symbol) {
+                d.symbol = on[0].1.symbol.clone();
+            }
+            ComboBox::from_id_salt("tape-symbol").width(90.0).selected_text(&d.symbol).show_ui(ui, |ui| {
+                for t in &on {
+                    ui.selectable_value(&mut d.symbol, t.1.symbol.clone(), &t.1.symbol);
+                }
+            });
+            if ui.button("Play it").clicked() {
+                if let Some(t) = on.iter().find(|t| t.1.symbol == d.symbol) {
+                    match tape::Tape::open(&t.0) {
+                        Ok(t) => {
+                            w.replay(t);
+                            d.connect = false;
+                            d.bad.clear();
+                        }
+                        Err(e) => d.bad = e,
+                    }
+                }
+            }
+        });
+        if !d.bad.is_empty() {
+            ui.label(&d.bad);
+        }
+        ui.label(small(&tapes[0].1.credit));
     });
     if m.should_close() {
         d.connect = false;
+    }
+    if !d.connect {
+        d.tapes = None;
     }
     ctx.data_mut(|q| q.insert_temp(key, sym));
 }

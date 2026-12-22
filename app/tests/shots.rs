@@ -2,7 +2,32 @@
 
 mod common;
 use common::*;
+use northbook::engine::Act;
+use northbook::orders::{Held, Opt, Paper, Price, Route, Signal, State};
 use northbook::ui::Tab;
+
+/// A paper account with a few orders in each state.
+fn account(h: &mut H) {
+    let mut w = h.state().world.lock().unwrap();
+    let o = &mut w.orders;
+    (o.route, o.paper, o.positions_in, o.pnl) = (Route::Ask, Paper::Live { account: "DU0000000".into(), stand_in: false }, true, Some(-18.4));
+    let opt = Opt { expiry: "20270122".into(), strike: 715.0, call: true };
+    o.held.insert("SPY".into(), Held { symbol: "SPY".into(), opt: None, n: 7.0, cost: 715.31 });
+    o.held.insert("SPY Jan 22 715 call".into(), Held { symbol: "SPY".into(), opt: Some(opt.clone()), n: 1.0, cost: 14.2 });
+    let s = |n: f64, why: &str| Signal { symbol: "SPY".into(), shares: n, why: why.into(), price: Price::Ibkr, bid: 715.9, ask: 715.91, edge: None };
+    for (n, st, note) in [(5.0, State::Told, ""), (300.0, State::Refused, "$214,884 is over the $25,000 cap for one order"), (7.0, State::Filled, ""), (-7.0, State::Expired, "Two minutes passed, so the price is out of date"),
+                          (7.0, State::Skipped, "The forecast is 0.3¢ a share. Getting in and out costs 11.4¢"), (3.0, State::Working, ""), (6.0, State::Waiting, "")] {
+        let k = o.add(&s(n, "Price forecast went above 0.30¢, now 0.31¢"), 716.27, st, None);
+        let q = o.find(&k).unwrap();
+        q.note = note.into();
+        if st == State::Filled {
+            (q.filled, q.paid, q.fees) = (7.0, 7.0 * 715.31, 0.38);
+        }
+    }
+    let k = o.add(&s(100.0, "Price went above $715.00, now $715.02"), 14.2, State::Filled, None);
+    let q = o.find(&k).unwrap();
+    (q.qty, q.opt, q.filled, q.paid, q.fees) = (1.0, Some(opt), 1.0, 14.2, 1.1);
+}
 
 #[test]
 #[ignore]
@@ -38,6 +63,35 @@ fn shots() {
             tab(h, Tab::Alerts);
             h.state().world.lock().unwrap().shock();
             run(h, 600.0);
+        }),
+        ("orders", |h| {
+            tab(h, Tab::Orders);
+            account(h);
+        }),
+        ("orders-options", |h| {
+            tab(h, Tab::Orders);
+            account(h);
+            let mut w = h.state().world.lock().unwrap();
+            (w.orders.route, w.orders.with.options) = (Route::Hold, true);
+            w.orders.list.retain(|o| o.state != State::Waiting);
+        }),
+        ("orders-daily", |h| {
+            tab(h, Tab::Orders);
+            account(h);
+            let close = r#"{"asof":"2026-12-18","trade_on":"2026-12-21","close":{"SPY":716.2,"XLB":44.1,"XLE":45.0,"XLF":54.9,"XLK":146.0,"XLU":43.2,"XLV":155.1},"ideas":[{"id":"R5","family":"Sector reversal","claim":"Sectors that lagged over 5 days bounce back","verdict":"Failed in the lab: a dollar traded on it lost money after costs. Fine for paper, not for savings.","weights":{"XLB":0.25,"XLE":0.25,"XLK":-0.3,"XLU":-0.2}}]}"#;
+            let s = h.state_mut();
+            (s.orders.daily, s.orders.ideas) = (true, serde_json::from_str(close).ok());
+        }),
+        ("asked", |h| {
+            tab(h, Tab::Desk);
+            account(h);
+        }),
+        ("alerts-trade", |h| {
+            tab(h, Tab::Alerts);
+            let mut w = h.state().world.lock().unwrap();
+            let mut r = w.eng.rules.clone();
+            (r[0].act, r[0].lots, r[2].act, r[2].on) = (Act::Follow, 3.0, Act::Close, true);
+            w.eng.set_rules(r);
         }),
         ("m0", |h| h.state_mut().desk.pick = Some(0)),
         ("m1", |h| h.state_mut().desk.pick = Some(1)),

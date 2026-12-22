@@ -1,10 +1,13 @@
-//! Where prices come from: the built-in simulator, or ticks from IBKR on this computer.
-//! The IBKR side only reads. It never sends an order.
+//! Where prices come from: the built-in simulator, a recorded day, or ticks from IBKR on this computer.
+//! This connection only reads. Orders go through broker.rs, on a connection of their own.
 
-use crate::engine::{Engine, Maker, Rule, fee_sell};
+use crate::engine::{Act, Engine, Lot, Maker, Rule, fee_sell};
 use crate::fmt;
+use crate::options;
+use crate::orders::{Limits, Opt, Orders, Price, Route, Signal, State, now};
 use crate::rules::VENUES;
 use crate::sim::{Book, Event, Shock, Sim};
+use crate::tape::{Tape, Tick};
 use ibapi::client::blocking::Client;
 use ibapi::contracts::Contract;
 use ibapi::market_data::IgnoreSize;
@@ -21,7 +24,28 @@ pub const WARM: usize = 1860;
 #[derive(Clone, PartialEq, Debug)]
 pub enum Source {
     Sim,
+    Tape { symbol: String, day: String },
     Ib { symbol: String, stand_in: bool },
+}
+
+impl Source {
+    pub fn live(&self) -> bool {
+        matches!(self, Source::Ib { .. })
+    }
+    pub fn symbol(&self) -> &str {
+        match self {
+            Source::Sim => "SIM",
+            Source::Tape { symbol, .. } | Source::Ib { symbol, .. } => symbol,
+        }
+    }
+    pub fn price(&self) -> Price {
+        match self {
+            Source::Sim => Price::Simulated,
+            Source::Tape { .. } => Price::Recorded,
+            Source::Ib { stand_in: true, .. } => Price::StandIn,
+            Source::Ib { .. } => Price::Ibkr,
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -43,6 +67,11 @@ pub struct World {
     pub seed: u32,
     pub over: bool,
     sim: Sim,
+    tape: Option<Tape>,
+    /// Every signal and order, and where they may go.
+    pub orders: Orders,
+    /// Practice orders waiting for their fill.
+    due: Vec<String>,
     old: Option<Book>,
     target: f64,
     own: Option<f64>,
@@ -75,6 +104,9 @@ impl World {
             seed,
             over: false,
             sim: Sim::new(DAY, seed, 1.0, Shock::NONE),
+            tape: None,
+            orders: Orders::new(Route::Tell, Limits::default(), None),
+            due: vec![],
             old: None,
             target: 0.0,
             own: None,
@@ -93,8 +125,99 @@ impl World {
     pub fn new_day(&mut self, seed: u32) {
         self.disconnect();
         let (maker, rules, speed) = (self.eng.maker, self.eng.rules.clone(), self.speed);
-        *self = World::new(seed, Maker { on: true, ..maker }, rules);
+        let orders = std::mem::replace(&mut self.orders, Orders::new(Route::Tell, Limits::default(), None));
+        *self = World { orders, ..World::new(seed, Maker { on: true, ..maker }, rules) };
         self.speed = speed;
+    }
+
+    /// Play a recorded day from its opening bell.
+    pub fn replay(&mut self, tape: Tape) {
+        self.new_day(self.seed);
+        self.src = Source::Tape { symbol: tape.head.symbol.clone(), day: tape.head.day.clone() };
+        self.clock0 = tape.head.start;
+        self.tape = Some(tape);
+    }
+
+    /// Seconds into the simulated or recorded day.
+    fn t(&self) -> f64 {
+        self.tape.as_ref().map_or(self.sim.t, |t| t.t())
+    }
+
+    /// Turn the rules that just fired into signals, and send each down the chosen route.
+    fn react(&mut self) {
+        for f in std::mem::take(&mut self.eng.fired) {
+            let Some(b) = self.eng.book else { continue };
+            let (bid, ask, price, symbol) = (b.pb / 100.0, b.pa / 100.0, self.src.price(), self.src.symbol().to_string());
+            let practice = self.orders.route == Route::Practice;
+            let edge = self.eng.quotes.alpha / 100.0;
+            if f.act == Act::Close && !practice {
+                self.orders.close(&symbol, &f.why, price, bid, ask);
+                continue;
+            }
+            let lots = match f.act {
+                Act::Buy => f.lots,
+                Act::Sell => -f.lots,
+                Act::Follow => f.lots * edge.signum(),
+                _ => -self.eng.you.q,
+            };
+            if f.act == Act::Close && !self.eng.you.opts.is_empty() {
+                self.sell_options();
+                if lots == 0.0 {
+                    continue;
+                }
+            }
+            let key = self.orders.act(&Signal { symbol, shares: 100.0 * lots, why: f.why, price, bid, ask, edge: (f.act == Act::Follow).then_some(edge.abs()) });
+            if self.orders.find(&key).is_some_and(|o| o.state == State::Practised) {
+                if self.orders.with.options && f.act != Act::Close {
+                    self.buy_option(&key, lots);
+                } else {
+                    self.due.push(key);
+                    self.order(lots);
+                }
+            }
+        }
+    }
+
+    /// Practice: buy calls (or puts, for negative `lots`) at the model's price and half an assumed spread.
+    fn buy_option(&mut self, key: &str, lots: f64) {
+        let (e, with) = (&mut self.eng, self.orders.with);
+        let (spot, vol, t) = (e.mid() / 100.0, e.vol(), e.now as f64);
+        let step = options::strike_step(spot);
+        let base = (spot / step).round();
+        let call = lots > 0.0;
+        let strike = options::pick((-40..=40).map(|k| (base + k as f64) * step), spot, with.away, call).unwrap_or(base * step);
+        let lot = Lot { call, strike, days: with.days as f64, t, n: lots.abs().max(1.0).round() };
+        let g = lot.worth(t, e.mid(), vol);
+        let paid = g.price + (0.01 * g.price).max(0.01);
+        let fee = options::fee(lot.n, paid);
+        e.you.cash -= 100.0 * lot.n * paid;
+        e.you.fees += fee;
+        e.you.opts.push(lot);
+        e.you.mark(t, e.mid(), vol);
+        let day = time::OffsetDateTime::now_utc().date() + time::Duration::days(with.days as i64);
+        let opt = Opt { expiry: format!("{}{:02}{:02}", day.year(), day.month() as u8, day.day()), strike, call };
+        e.say("You", format!("Bought {} {} at {} (model price)", fmt::num(lot.n, 0), options::label(&opt), fmt::usd(paid, 2)));
+        if let Some(o) = self.orders.find(key) {
+            (o.buy, o.qty, o.limit, o.filled, o.paid, o.fees) = (true, lot.n, paid, lot.n, lot.n * paid, fee);
+            o.note = format!("Model price, for {} a year of movement. Moves {}¢ per dollar", fmt::pct(vol, 0), fmt::num(100.0 * g.delta.abs(), 0));
+            o.opt = Some(opt);
+        }
+    }
+
+    /// Practice: sell every option held, at the model's price less half an assumed spread.
+    pub fn sell_options(&mut self) {
+        let e = &mut self.eng;
+        let (vol, t, mid) = (e.vol(), e.now as f64, e.mid());
+        let (mut n, mut got) = (0.0, 0.0);
+        for o in std::mem::take(&mut e.you.opts) {
+            let v = o.worth(t, mid, vol).price;
+            let px = (v - (0.01 * v).max(0.01)).max(0.0);
+            e.you.cash += 100.0 * o.n * px;
+            e.you.fees += options::fee(o.n, px);
+            (n, got) = (n + o.n, got + 100.0 * o.n * px);
+        }
+        e.you.opt = 0.0;
+        e.say("You", format!("Sold {} options for {} (model price)", fmt::num(n, 0), fmt::usd(got, 0)));
     }
 
     pub fn shocked(&self) -> bool {
@@ -128,10 +251,41 @@ impl World {
         e.you.fill(e.now as f64, lots, px);
         let cost = lots * (px - mid) + e.you.fees - fees;
         self.last_order = Some(LastOrder { lots, px, cost });
+        for k in std::mem::take(&mut self.due) {
+            if let Some(o) = self.orders.find(&k) {
+                (o.filled, o.paid, o.limit) = (o.qty, o.qty * px / 100.0, px / 100.0);
+                o.fees = crate::rules::Fees::TIERED.order(o.qty, px / 100.0, !o.buy, true);
+            }
+        }
         e.say("You", format!("{} {} shares at {}", if lots > 0.0 { "Bought" } else { "Sold" }, fmt::num(100.0 * lots.abs(), 0), fmt::usd(px / 100.0, 3)));
     }
 
+    /// The next recorded quote or trade.
+    fn roll(&mut self) -> bool {
+        let Some((t, tick)) = self.tape.as_mut().and_then(|t| t.next()) else {
+            self.over = true;
+            self.play = false;
+            self.eng.say("Market", "The recorded day is over".into());
+            return false;
+        };
+        match tick {
+            Tick::Quote(b) => {
+                if self.eng.book.is_none() {
+                    // The size of the fee on sales depends on the price.
+                    self.eng = Engine::new(self.eng.maker, self.eng.rules.clone(), b.mid());
+                }
+                self.eng.quote(t, b);
+            }
+            Tick::Trade { px, lots } => self.eng.trade(t, px, lots),
+        }
+        self.react();
+        true
+    }
+
     fn step(&mut self) -> bool {
+        if self.tape.is_some() {
+            return self.roll();
+        }
         let own = self.own.map(|n| (self.sim.t, n));
         let mid = self.eng.mid();
         let Some(Event { t, kind, book, size, own: px, .. }) = self.sim.next(own) else {
@@ -150,13 +304,14 @@ impl World {
             self.own = None;
             self.filled(if kind == 0 { size } else { -size }, p, mid);
         }
+        self.react();
         true
     }
 
     /// Move the simulated market on by `dt` real seconds, stopping early after `budget`.
     /// Returns true if anything changed.
     pub fn tick(&mut self, dt: f64, budget: Duration) -> bool {
-        if self.src != Source::Sim || self.over {
+        if self.src.live() || self.over {
             return false;
         }
         let t0 = Instant::now();
@@ -164,7 +319,7 @@ impl World {
         if warming {
             self.target = f64::INFINITY;
         } else if self.target.is_infinite() {
-            self.target = self.sim.t;
+            self.target = self.t();
         }
         if self.play {
             self.target += dt * self.speed;
@@ -172,7 +327,7 @@ impl World {
             return false;
         }
         let mut any = false;
-        while self.sim.t < self.target || self.own.is_some() {
+        while self.t() < self.target || self.own.is_some() {
             if !self.step() {
                 return true;
             }
@@ -189,8 +344,8 @@ impl World {
             self.play = false;
         }
         // Do not build up a backlog when the computer cannot keep up.
-        if !warming && self.target - self.sim.t > self.speed * 0.25 {
-            self.target = self.sim.t;
+        if !warming && self.target - self.t() > self.speed * 0.25 {
+            self.target = self.t();
         }
         any
     }
@@ -202,9 +357,9 @@ impl World {
 
     pub fn run_for(&mut self, secs: f64) {
         self.play = true;
-        self.target = self.target.min(self.sim.t);
-        let end = self.sim.t + secs;
-        while self.sim.t < end && self.play {
+        self.target = self.target.min(self.t());
+        let end = self.t() + secs;
+        while self.t() < end && self.play {
             if !self.step() {
                 break;
             }
@@ -212,7 +367,7 @@ impl World {
                 self.play = false;
             }
         }
-        self.target = self.sim.t;
+        self.target = self.t();
     }
 
     pub fn disconnect(&mut self) {
@@ -248,7 +403,8 @@ pub fn spawn(world: Arc<Mutex<World>>, wake: impl Fn() + Send + 'static) {
                     if w.tick(dt, Duration::from_millis(9)) {
                         wake();
                     }
-                    w.src == Source::Sim && !w.eng.ready() && !w.over
+                    w.orders.age(now());
+                    !w.src.live() && !w.eng.ready() && !w.over
                 };
                 std::thread::sleep(Duration::from_millis(if warming { 1 } else { 16 }));
             }
@@ -350,6 +506,7 @@ fn stream(world: &Mutex<World>, port: u16, symbol: &str, stop: &AtomicBool, say:
                         w.eng = Engine::new(maker, rules, b.mid());
                         debug_assert!(w.eng.fees_on_sale() == fee_sell(b.mid()));
                         w.src = Source::Ib { symbol: symbol.into(), stand_in };
+                        w.tape = None;
                         w.link = Link::Live;
                         w.clock0 = time_of_day() - clock();
                         w.last_order = None;
@@ -359,6 +516,7 @@ fn stream(world: &Mutex<World>, port: u16, symbol: &str, stop: &AtomicBool, say:
                         begun = true;
                     }
                     w.eng.quote(clock(), b);
+                    w.react();
                     got = true;
                 }
             }
@@ -368,6 +526,7 @@ fn stream(world: &Mutex<World>, port: u16, symbol: &str, stop: &AtomicBool, say:
                 }
                 let now = w.eng.now;
                 w.eng.advance(clock());
+                w.react();
                 got |= w.eng.now != now;
                 w.eng.pause = false;
             }

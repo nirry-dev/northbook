@@ -14,6 +14,7 @@ from dataclasses import dataclass
 import datetime as dt
 import functools
 import importlib
+import math
 import struct
 import time
 from zoneinfo import ZoneInfo
@@ -38,6 +39,7 @@ for _k, (_s, _x) in enumerate([("IWM", "ARCA"), ("EFA", "ARCA"), ("EEM", "ARCA")
 LOT = 100
 NY = ZoneInfo("America/New_York")
 WORKING = ("PreSubmitted", "Submitted")
+VOL = 0.20                      # the volatility its options are priced with
 TOO_LARGE = 1_000_000.0         # US dollars; the real limit depends on the account
 
 
@@ -54,14 +56,30 @@ class Rec:
     fees: float = 0.0
 
 
+@dataclass(frozen=True)
+class Opt:
+    symbol: str
+    expiry: str                 # YYYYMMDD
+    strike: float
+    call: bool
+
+    def worth(self, spot, today):
+        """Black-Scholes price and delta with no interest."""
+        cdf = lambda x: 0.5 * math.erfc(-x / math.sqrt(2))
+        w, sd = 1 if self.call else -1, VOL * math.sqrt(max((dt.datetime.strptime(self.expiry, "%Y%m%d").date() - today).days, 0.2) / 365)
+        d = math.log(spot / self.strike) / sd + sd / 2
+        return w * (spot * cdf(w * d) - self.strike * cdf(w * (d - sd))), w * cdf(w * d)
+
+
 STAND_IN = "DUSTANDIN"          # the terminal looks for this account so invented prices are never labelled as IBKR's
 
 
 class FakeGateway:
-    def __init__(self, port=0, account="DU1234567", scale=1.0, speed=1.0, seed=5, symbol_price=600.0, session="open", fills=True):
-        """`session` is open, before (opens in an hour) or closed (opens in three days)."""
+    def __init__(self, port=0, account="DU1234567", scale=1.0, speed=1.0, seed=5, symbol_price=600.0, session="open", fills=True, delayed=False):
+        """`session` is open, before (opens in an hour) or closed (opens in three days). `delayed` quotes options late, as without a data subscription."""
         self.port, self.account, self.scale, self.speed, self.seed = port, account, scale, speed, seed
-        self.price, self.session, self.fills = symbol_price, session, fills
+        self.price, self.session, self.fills, self.delayed = symbol_price, session, fills, delayed
+        self.options, self.kind = {}, {}                 # contract id -> Opt, and the kind of data each client asked for
         self.orders, self.requests, self.violations, self.clients = [], [], [], {}
         self.server, self.tasks = None, set()
         self.book, self.done, self.held, self.quotes = {}, [], {}, {}        # orders, executions, shares by contract, live quotes
@@ -152,6 +170,26 @@ class FakeGateway:
                 if q.executionFilter.clientId in (0, r.client):
                     self._execution(w, r, x, fee, q.reqId)
             self._send(w, 55, "ExecutionDetailsEnd", reqId=q.reqId)
+        elif mid == 9 and read("ContractDataRequest").contract.secType == "OPT":
+            q = read("ContractDataRequest")
+            c = q.contract
+            o = Opt(c.symbol, c.lastTradeDateOrContractMonth[:8], c.strike, c.right[:1] == "C")
+            if (c.symbol, "USD") not in MASTER or not self._listed(o):
+                return self._error(w, q.reqId, 200, "No security definition has been found for the request")
+            cid = self._option(o)
+            self._send(w, 10, "ContractData", reqId=q.reqId, contract=self._describe(cid), contractDetails=dict(
+                marketName=o.symbol, minTick="0.01", validExchanges="SMART,CBOE", longName=o.symbol, timeZoneId="US/Eastern", tradingHours=self._hours(), liquidHours=self._hours()))
+            self._send(w, 52, "ContractDataEnd", reqId=q.reqId)
+        elif mid == 78:
+            q = read("SecDefOptParamsRequest")
+            for x in ("CBOE", "SMART"):
+                self._send(w, 75, "SecDefOptParameter", reqId=q.reqId, exchange=x, underlyingConId=q.underlyingConId, tradingClass=q.underlyingSymbol, multiplier="100",
+                           expirations=self._expiries(), strikes=self._strikes(q.underlyingConId))
+            self._send(w, 76, "SecDefOptParameterEnd", reqId=q.reqId)
+        elif mid == 59:
+            self.kind[w] = read("MarketDataTypeRequest").marketDataType
+        elif mid == 1:
+            self._snapshot(w, read("MarketDataRequest"))
         elif mid == 9:
             q = read("ContractDataRequest")
             for (sym, cur), (cid, prim, valid, name) in MASTER.items():
@@ -218,8 +256,11 @@ class FakeGateway:
         r.contract, r.order, o.permId = q.contract, o, r.perm
         if not o.transmit:
             return                                       # held in TWS: the real one says nothing either
-        why = ("API orders for Canadian products are not allowed" if q.contract.currency == "CAD" or q.contract.primaryExch == "TSE" else
-               "Your order is too large" if float(o.totalQuantity) * o.lmtPrice > TOO_LARGE else None)
+        opt = self.options.get(q.contract.conId)
+        size = 100 if opt else 1
+        why = ("Cannot sell an option that is not held" if opt and o.action == "SELL" and float(o.totalQuantity) > self.held.get(q.contract.conId, (0, 0))[0] else
+               "API orders for Canadian products are not allowed" if q.contract.currency == "CAD" or q.contract.primaryExch == "TSE" else
+               "Your order is too large" if float(o.totalQuantity) * o.lmtPrice * size > TOO_LARGE else None)
         r.state = "Inactive" if why else "PreSubmitted"
         self._show(r)
         if why:                                          # a rejection never arrives before a status
@@ -268,19 +309,77 @@ class FakeGateway:
         self._send(w, 59, "CommissionAndFeesReport", execId=x["execId"], commissionAndFees=fee, currency="USD")
 
     def _position(self, w, cid):
-        sym, (_, prim, *_) = next((k[0], v) for k, v in MASTER.items() if v[0] == cid)
         n, cost = self.held[cid]
-        self._send(w, 61, "Position", account=self.account, contract=dict(conId=cid, symbol=sym, secType="STK", exchange=prim, currency="USD"),
-                   position=f"{n:g}", avgCost=cost)
+        self._send(w, 61, "Position", account=self.account, contract=self._describe(cid), position=f"{n:g}", avgCost=cost * self._size(cid))
+
+    def _size(self, cid):
+        return 100 if cid in self.options else 1
+
+    def _describe(self, cid):
+        if cid in self.options:
+            o = self.options[cid]
+            return dict(conId=cid, symbol=o.symbol, secType="OPT", lastTradeDateOrContractMonth=o.expiry, strike=o.strike, right="C" if o.call else "P", multiplier=100.0,
+                        exchange="SMART", currency="USD", localSymbol=f"{o.symbol:<6}{o.expiry[2:]}{'C' if o.call else 'P'}{round(o.strike * 1000):08d}", tradingClass=o.symbol)
+        sym, (_, prim, *_) = next((k[0], v) for k, v in MASTER.items() if v[0] == cid)
+        return dict(conId=cid, symbol=sym, secType="STK", exchange=prim, currency="USD")
+
+    # --- options
+
+    def _expiries(self):
+        """The next eight Fridays after today."""
+        d = dt.datetime.now(NY).date()
+        d += dt.timedelta(days=(4 - d.weekday()) % 7 or 7)
+        return [f"{d + dt.timedelta(days=7 * k):%Y%m%d}" for k in range(8)]
+
+    def _strikes(self, under):
+        s = self.last(under)
+        return [float(k) for k in range(math.floor(s * .8), math.ceil(s * 1.2) + 1)]
+
+    def _listed(self, o):
+        """The chain lists every strike, but far expiries only trade every fifth one, as on a real exchange."""
+        return o.expiry in self._expiries() and o.strike in self._strikes(MASTER[o.symbol, "USD"][0]) and (o.expiry in self._expiries()[:2] or o.strike % 5 == 0)
+
+    def _option(self, o):
+        for cid, x in self.options.items():
+            if x == o:
+                return cid
+        cid = 1_000_001 + len(self.options)              # made up
+        self.options[cid] = o
+        return cid
+
+    def _snapshot(self, w, q):
+        """One bid, ask and set of Greeks. The real gateway spreads these over up to eleven seconds."""
+        cid = q.contract.conId
+        late = self.delayed and self.kind.get(w, 1) in (3, 4)
+        if self.delayed and not late:
+            return self._error(w, q.reqId, 354, "Requested market data is not subscribed. Delayed market data is available.")
+        self._send(w, 58, "MarketDataType", reqId=q.reqId, marketDataType=3 if late else 1)
+        bid, nb, ask, na = self.quote(cid)
+        self._send(w, 1, "TickPrice", reqId=q.reqId, tickType=66 if late else 1, price=bid, size=str(nb), attrMask=0)
+        self._send(w, 1, "TickPrice", reqId=q.reqId, tickType=67 if late else 2, price=ask, size=str(na), attrMask=0)
+        if cid in self.options:
+            o, spot = self.options[cid], self._spot(self.options[cid].symbol)
+            v, delta = o.worth(spot, dt.datetime.now(NY).date())
+            self._send(w, 21, "TickOptionComputation", reqId=q.reqId, tickType=83 if late else 13, tickAttrib=0, impliedVol=VOL, delta=delta, optPrice=v, undPrice=spot)
+        if q.snapshot:
+            self._send(w, 57, "TickSnapshotEnd", reqId=q.reqId)
+
+    def _spot(self, symbol):
+        b, _, a, _ = self.quote(MASTER[symbol, "USD"][0])
+        return (b + a) / 2
 
     def _profit(self, w):
-        p = self.cash + sum(n * sum(self.quote(c)[::2]) / 2 for c, (n, _) in self.held.items())
+        p = self.cash + sum(n * self._size(c) * sum(self.quote(c)[::2]) / 2 for c, (n, _) in self.held.items())
         self._send(w, 94, "PnL", reqId=self.pnl[w], dailyPnL=p, unrealizedPnL=p, realizedPnL=0.0)
 
     def quote(self, cid):
         """Bid, its size, ask, its size: from the tape if this symbol is streaming, else a little off the last close."""
         if cid in self.quotes:
             return self.quotes[cid]
+        if cid in self.options:
+            v, _ = self.options[cid].worth(self._spot(self.options[cid].symbol), dt.datetime.now(NY).date())
+            half = max(.01, .005 * v)
+            return max(round(v - half, 2), 0.0), 20, round(v + half, 2) + .01, 20
         m = round(self.last(cid) * (1 + (cid % 7 - 3) / 1000), 2)
         return round(m - .01, 2), 300, round(m + .01, 2), 300
 
@@ -310,15 +409,16 @@ class FakeGateway:
         whole = Fees()
         first = r.filled == 0
         r.filled, r.cash = r.filled + n, r.cash + n * px
-        fee = float(whole.order(r.filled, px, not buy)) - r.fees             # the minimum falls on the first part, as at IBKR
+        opt = cid in self.options
+        fee = (max(1.0, 0.65 * r.filled) + 0.10 * r.filled if opt else float(whole.order(r.filled, px, not buy))) - r.fees             # the minimum falls on the first part, as at IBKR
         r.fees += fee
         s = n if buy else -n
         old, cost = self.held.get(cid, (0.0, 0.0))
         new = old + s
         self.held[cid] = (new, cost if abs(new) < abs(old) else px if old * new <= 0 else (abs(old) * cost + n * px) / abs(new))
-        self.cash -= s * px + fee
+        self.cash -= s * px * self._size(cid) + fee
         x = dict(orderId=r.order.orderId, execId=f"0000e0d5.{len(self.done):08x}.01.01", time=dt.datetime.now(NY).strftime("%Y%m%d %H:%M:%S US/Eastern"),
-                 acctNumber=self.account, exchange="ARCA", side="BOT" if buy else "SLD", shares=f"{n:g}", price=px, permId=r.perm, clientId=r.client,
+                 acctNumber=self.account, exchange="CBOE" if opt else "ARCA", side="BOT" if buy else "SLD", shares=f"{n:g}", price=px, permId=r.perm, clientId=r.client,
                  cumQty=f"{r.filled:g}", avgPrice=r.cash / r.filled, orderRef=r.order.orderRef, lastLiquidity=2)
         self.done.append((r, x, fee))
         if r.filled >= float(r.order.totalQuantity):
@@ -401,8 +501,8 @@ class FakeGateway:
             await asyncio.sleep(0.02)
 
 
-async def _main(port, speed, session):
-    async with FakeGateway(port=port, speed=speed, account=STAND_IN, session=session) as g:
+async def _main(port, speed, session, delayed):
+    async with FakeGateway(port=port, speed=speed, account=STAND_IN, session=session, delayed=delayed) as g:
         print(f"fake IB Gateway on 127.0.0.1:{g.port}, account {g.account}, simulated prices", flush=True)
         await asyncio.Event().wait()
 
@@ -411,5 +511,6 @@ if __name__ == "__main__":
     p.add_argument("--port", type=int, default=4002)
     p.add_argument("--speed", type=float, default=1.0)
     p.add_argument("--session", choices=("open", "before", "closed"), default="open", help="whether its market is open")
+    p.add_argument("--delayed", action="store_true", help="quote options 15 minutes late, as without a data subscription")
     a = p.parse_args()
-    asyncio.run(_main(a.port, a.speed, a.session))
+    asyncio.run(_main(a.port, a.speed, a.session, a.delayed))
