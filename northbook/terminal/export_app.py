@@ -1,8 +1,9 @@
-"""Write the research results the desktop app embeds: app/assets/lab.json and returns.bin.
+"""Write the research results the desktop app embeds, app/assets/lab.json, and each day's returns, data/returns.bin.
 
   python -m northbook.terminal.export_app
 
-Held-back years are exported only for ideas that passed research, so the app cannot show the others.
+Prices may not be passed on, so the returns stay on this computer: git ignores data/, and app/install.ps1 puts them
+beside the app's settings. Held-back years are exported only for ideas that passed research, so the app cannot show the others.
 """
 import json
 import numpy as np
@@ -42,6 +43,10 @@ def main():
     b = json.loads((ROOT / "runs" / "book.json").read_text())
     z, c = np.load(ROOT / "runs" / "audit_input.npz"), np.load(ROOT / "runs" / "audit_claims.npz")
     w, dates = daily.real_world()
+    n = len(z["dates"])                    # the price file may have gained days since the campaign ran
+    if len(dates) < n or not np.allclose(w.C[:n] / w.C[0], z["close"] / z["close"][0], rtol=1e-9):
+        raise SystemExit("The prices have changed since the study ran. Run python -m northbook.lab.campaign first.")
+    w, dates = daily.World(w.O[:n], w.C[:n], w.V[:n], w.rf[:n], w.month[:n]), dates[:n]
     split = int(np.searchsorted(dates, np.datetime64(d["research"][1]), "right"))
     reg = np.nan_to_num(daily.run(w)["regime"][daily.START - 1:split - 1]).argmax(1).astype(np.uint8)
     with ProcessPoolExecutor(8) as ex:
@@ -56,14 +61,15 @@ def main():
                           official=dict(**{q: r[q] for q in ("sharpe", "beats_luck", "double_cost", "regimes", "cost_year", "verdict")}, vault=r.get("vault") if r["passed"] else None)))
     out = ROOT / "app" / "assets"
     out.mkdir(parents=True, exist_ok=True)
-    (out / "returns.bin").write_bytes(b"".join(a.tobytes() for a in raw) + reg.tobytes())
+    returns = ROOT / "data" / "returns.bin"
+    returns.write_bytes(b"".join(a.tobytes() for a in raw) + reg.tobytes())
     q = d["controls"]
     e = b["execution"]
     (out / "lab.json").write_text(json.dumps(dict(
         ideas=ideas, dates=[str(t.date()) for t in dates], start=daily.START, split=split, bar=q["bar"], worlds=q["worlds"], accept_rate=q["accept_rate"], naive_rate=q["naive_rate"],
         power=q["power"], pbo=d["pbo"], source=d["prices"]["source"], kyle_left=float(kyle.sequential(1, 1, 10).sigma[10]),
         exec=dict(sigma=sigma, eta=30 * b["informed"]["kyle"], normal=e["normal"], shock=e["shock"]))))
-    print(f"{len(ideas)} ideas, sigma {sigma:.4f}, returns.bin {(out / 'returns.bin').stat().st_size / 1e6:.1f} MB")
+    print(f"{len(ideas)} ideas, sigma {sigma:.4f}, returns.bin {returns.stat().st_size / 1e6:.1f} MB")
 
 
 if __name__ == "__main__":

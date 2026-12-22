@@ -1,0 +1,689 @@
+{
+ "sections": [
+  {
+   "title": "The forecast at the best prices in the country",
+   "data": "17 funds, the best quotes and all trades of every US exchange, 1 and 2 July 2026. Trades reported far from the market's price upset the forecast, so the app now leaves them out. On the same days it then explains 5.0% of the moves, between 4.4% and 5.5%. That was measured after the test, so it doesn't count",
+   "rows": [
+    {
+     "claim": "The 30-second forecast beats 'no change' on real quotes",
+     "result": "No. Following it would have been 7.8% worse than expecting no change",
+     "passed": false,
+     "range": [
+      -0.3427724668144884,
+      -0.07798794383256626,
+      0.05255028994936327
+     ]
+    },
+    {
+     "claim": "Trading the forecast pays when it is larger than the cost of trading",
+     "result": "2.6 cents a share lost on each of 67 trades",
+     "passed": false,
+     "range": [
+      -3.394304314549828,
+      -2.569784826865672,
+      -1.5785206753760046
+     ]
+    },
+    {
+     "claim": "Waiting up to a minute for the forecast to turn saves money on an order you would place anyway",
+     "result": "It saved 0.15 cents a share on 22,304 orders, between 0.13 and 0.16, for a wait of 11 seconds",
+     "passed": true,
+     "range": [
+      0.1337375881082055,
+      0.14661047345767575,
+      0.1597222562747761
+     ]
+    },
+    {
+     "claim": "Order flow at the best quotes explains most of the price move in the same 10 seconds",
+     "result": "Typically 73% of it, by day",
+     "passed": true,
+     "range": null
+    },
+    {
+     "claim": "Order flow says almost nothing about the next 10 seconds",
+     "result": "Typically 0.2% to 0.7% of it, by day",
+     "passed": true,
+     "range": null
+    },
+    {
+     "claim": "SPY's move in the last second predicts the next five seconds of the other funds",
+     "result": "It explains 0.2% of the moves, between 0.1% and 0.2%",
+     "passed": true,
+     "range": [
+      0.001224915783335549,
+      0.0018123100111839474,
+      0.002486502137332837
+     ]
+    }
+   ]
+  },
+  {
+   "title": "The desk's models on recorded US quotes",
+   "data": "17 funds, every quote and trade on the IEX exchange, 17, 18 and 21 December 2026",
+   "rows": [
+    {
+     "claim": "The 30-second forecast beats 'no change' on real quotes",
+     "result": "It explains 3.2% of the moves, between 2.4% and 4.1%",
+     "passed": true,
+     "range": [
+      0.024004205094516253,
+      0.03241651236093649,
+      0.041146037287331495
+     ]
+    },
+    {
+     "claim": "Trading the forecast pays when it is larger than the cost of trading",
+     "result": "2.6 cents a share lost on each of 28 trades",
+     "passed": false,
+     "range": [
+      -3.4242881418714286,
+      -2.623256285714286,
+      -1.4787083416545452
+     ]
+    },
+    {
+     "claim": "Waiting up to a minute for the forecast to turn saves money on an order you would place anyway",
+     "result": "It saved 0.12 cents a share on 33,456 orders, between 0.10 and 0.13, for a wait of 18 seconds",
+     "passed": true,
+     "range": [
+      0.10196706230273234,
+      0.11570420851267336,
+      0.1278686868558653
+     ]
+    },
+    {
+     "claim": "The forecast also predicts prices outside IEX",
+     "result": "It explains 0.6% of the moves, between −0.7% and 1.6%",
+     "passed": false,
+     "range": [
+      -0.007236582777123891,
+      0.005905706056228411,
+      0.016235440092689384
+     ]
+    },
+    {
+     "claim": "The saving from waiting is there at prices outside IEX too",
+     "result": "Nothing that can be measured on 1,365 orders: between 0.07 cents a share lost and 0.07 saved",
+     "passed": false,
+     "range": [
+      -0.07385247261728028,
+      -0.0029304029304029304,
+      0.06649253866821582
+     ]
+    },
+    {
+     "claim": "Order flow at the best quotes explains most of the price move in the same 10 seconds",
+     "result": "Typically 69% to 74% of it, by day",
+     "passed": true,
+     "range": null
+    },
+    {
+     "claim": "Order flow says almost nothing about the next 10 seconds",
+     "result": "Typically 0.2% to 0.5% of it, by day",
+     "passed": true,
+     "range": null
+    },
+    {
+     "claim": "SPY's move in the last second predicts the next five seconds of the other funds",
+     "result": "No. Following it would have been 0.1% worse than expecting no change",
+     "passed": false,
+     "range": [
+      -0.0019004609875524028,
+      -0.0010302919362987421,
+      -0.00018157684622002087
+     ]
+    },
+    {
+     "claim": "The default market maker earns more than its fees",
+     "result": "It lost $604 a fund a day, between −$724 and −$496",
+     "passed": false,
+     "range": [
+      -724.1154806214208,
+      -604.4802368388455,
+      -496.07787438773585
+     ]
+    },
+    {
+     "claim": "Before fees, the default maker earns the spread it quotes",
+     "result": "It lost $166 a fund a day, between −$231 and −$105",
+     "passed": false,
+     "range": [
+      -231.17141909844736,
+      -165.59689529269346,
+      -104.95161472605301
+     ]
+    },
+    {
+     "claim": "Standing down when stress is likely improves the maker",
+     "result": "A difference of $7 a fund a day, between $1 and $14",
+     "passed": true,
+     "range": [
+      1.3521945778693472,
+      7.239966074625649,
+      13.596505066276853
+     ]
+    },
+    {
+     "claim": "Market-maker settings that did best on the explored days beat the defaults",
+     "result": "A difference of $435 a fund a day, between $355 and $524",
+     "passed": true,
+     "range": [
+      354.5156629266184,
+      435.47753024101246,
+      523.8167388544824
+     ]
+    },
+    {
+     "claim": "Those settings earn more than their fees (risk aversion 0.1, 1 lot)",
+     "result": "It lost $169 a fund a day, between −$207 and −$136",
+     "passed": false,
+     "range": [
+      -206.91565177846925,
+      -169.00270659783303,
+      -136.48771226467227
+     ]
+    }
+   ]
+  },
+  {
+   "title": "The same models on Nasdaq, where quotes keep up with the market",
+   "data": "17 funds, best prices and trades rebuilt from every order on Nasdaq, 10, 11 and 12 December 2025",
+   "rows": [
+    {
+     "claim": "The 30-second forecast beats 'no change' on real quotes",
+     "result": "It explains 3.3% of the moves, between 2.4% and 4.4%",
+     "passed": true,
+     "range": [
+      0.02350011239056629,
+      0.03289820008996734,
+      0.04366076574228712
+     ]
+    },
+    {
+     "claim": "Trading the forecast pays when it is larger than the cost of trading",
+     "result": "3.0 cents a share lost on each of 84 trades",
+     "passed": false,
+     "range": [
+      -5.356280352903226,
+      -3.0117686380952384,
+      -1.2839163731323628
+     ]
+    },
+    {
+     "claim": "Waiting up to a minute for the forecast to turn saves money on an order you would place anyway",
+     "result": "It saved 0.13 cents a share on 33,456 orders, between 0.12 and 0.14, for a wait of 14 seconds",
+     "passed": true,
+     "range": [
+      0.12329598296542833,
+      0.13366810138689622,
+      0.14368908571354355
+     ]
+    },
+    {
+     "claim": "The forecast also predicts the national midpoint",
+     "result": "No. Following it would have been 1.6% worse than expecting no change",
+     "passed": false,
+     "range": [
+      -0.024287615293618902,
+      -0.01598337459673681,
+      -0.008782247795247156
+     ]
+    },
+    {
+     "claim": "The saving from waiting is there at the national midpoint too",
+     "result": "Nothing that can be measured on 2,231 orders: between 0.11 cents a share lost and 0.01 saved",
+     "passed": false,
+     "range": [
+      -0.10972391598915988,
+      -0.04437471985656656,
+      0.011604311663813455
+     ]
+    },
+    {
+     "claim": "Order flow at the best quotes explains most of the price move in the same 10 seconds",
+     "result": "Typically 81% to 82% of it, by day",
+     "passed": true,
+     "range": null
+    },
+    {
+     "claim": "Order flow says almost nothing about the next 10 seconds",
+     "result": "Typically 0.2% of it, by day",
+     "passed": true,
+     "range": null
+    },
+    {
+     "claim": "SPY's move in the last second predicts the next five seconds of the other funds",
+     "result": "It explains 0.4% of the moves, between 0.1% and 0.6%",
+     "passed": true,
+     "range": [
+      0.0011088735346661248,
+      0.0037073714266568102,
+      0.006002945695689842
+     ]
+    },
+    {
+     "claim": "The default market maker earns more than its fees",
+     "result": "It lost $4,287 a fund a day, between −$4,965 and −$3,669",
+     "passed": false,
+     "range": [
+      -4965.137110246111,
+      -4286.779876110602,
+      -3669.0534094923314
+     ]
+    },
+    {
+     "claim": "Before fees, the default maker earns the spread it quotes",
+     "result": "It lost $2,114 a fund a day, between −$2,546 and −$1,726",
+     "passed": false,
+     "range": [
+      -2546.4267414384144,
+      -2113.621035631966,
+      -1725.721125815314
+     ]
+    },
+    {
+     "claim": "Standing down when stress is likely improves the maker",
+     "result": "A difference of $91 a fund a day, between $39 and $151",
+     "passed": true,
+     "range": [
+      38.88508610372081,
+      90.89732301001459,
+      150.94231576090283
+     ]
+    },
+    {
+     "claim": "Market-maker settings that did best on the explored days beat the defaults",
+     "result": "A difference of $3,429 a fund a day, between $2,917 and $3,983",
+     "passed": true,
+     "range": [
+      2917.1273866998895,
+      3429.4626409119264,
+      3983.1027276680566
+     ]
+    },
+    {
+     "claim": "Those settings earn more than their fees (risk aversion 0.1, 1 lot)",
+     "result": "It lost $857 a fund a day, between −$990 and −$735",
+     "passed": false,
+     "range": [
+      -990.1383486092908,
+      -857.3172351986758,
+      -735.0302964960304
+     ]
+    }
+   ]
+  },
+  {
+   "title": "What SPY options really cost to trade",
+   "data": "The best quotes of every US options exchange on one day, 5 February 2024: 18 calls and puts for the 12 choices the app offers. The app's practice orders have charged SPY options what this day showed since",
+   "rows": [
+    {
+     "claim": "Practice orders charge at least the real spread on SPY options",
+     "result": "For 10 of 12 choices. At worst they charged 22 cents where the real spread was 28 cents, but for 12 of 18 contracts more than twice the real one",
+     "passed": false,
+     "range": null
+    },
+    {
+     "claim": "Acting on a short signal costs more with SPY options than with the same exposure in shares",
+     "result": "For 12 of 12 choices, and typically 3.8 times as much: $7.20 in and out against $2.15",
+     "passed": true,
+     "range": null
+    }
+   ]
+  },
+  {
+   "title": "What options on other stocks cost to trade",
+   "data": "Quotes sampled by ORATS for 744 calls and puts on 31 stocks and funds near the close of 3 January 2024, and for AAPL's all through 1 October 2026. ORATS does not say which exchanges they cover, but SPY's agree with the national best quotes above. The app's practice orders now charge what those days showed, and for AAPL the wider of the two, which the plan had not foreseen",
+   "rows": [
+    {
+     "claim": "Practice orders charge at least the real spread on other stocks' options",
+     "result": "For 44% of them. The typical real spread was 10 cents, 2.8% of the price",
+     "passed": false,
+     "range": null
+    },
+    {
+     "claim": "On other stocks too, acting on a short signal costs more with options than with shares",
+     "result": "For 99.6% of them, and typically 4.5 times as much: $12.20 in and out against $2.26",
+     "passed": true,
+     "range": null
+    },
+    {
+     "claim": "The spreads measured in January 2024 still cover AAPL's options in October 2026",
+     "result": "For 3 of 24 contracts. AAPL's typical spread was 30 cents, 3.0% of the price, against 1.1% in 2024",
+     "passed": false,
+     "range": null
+    }
+   ]
+  },
+  {
+   "title": "Paper trades on live crypto prices",
+   "data": "Eight pairs on Kraken, 01:20 to 08:22 New York time on 22 December 2026",
+   "rows": [
+    {
+     "claim": "More money waiting to buy than to sell in the ten best prices means the price rises over the next 5 seconds",
+     "result": "It explains 2.7% of the moves, between 2.3% and 3.1%",
+     "passed": true,
+     "range": [
+      0.023179115620990152,
+      0.02733815447731242,
+      0.031095276435678568
+     ]
+    },
+    {
+     "claim": "Trading on that pressure pays before fees",
+     "result": "0.005% lost on each of 8,489 paper trades",
+     "passed": false,
+     "range": [
+      -0.5322595470004854,
+      -0.4566335257391916,
+      -0.3814819664673903
+     ]
+    },
+    {
+     "claim": "Trading on that pressure pays after fees",
+     "result": "1.605% lost on each of 8,489 paper trades",
+     "passed": false,
+     "range": [
+      -160.53225954700028,
+      -160.45663352573902,
+      -160.38148196646725
+     ]
+    },
+    {
+     "claim": "A Canadian-dollar price that has fallen behind its US-dollar price, against their ten-minute norm, catches up over the next 30 seconds",
+     "result": "It explains 5.4% of the moves, between 0.3% and 10.9%",
+     "passed": true,
+     "range": [
+      0.0033561235655869127,
+      0.05433072485759798,
+      0.1088589723073681
+     ]
+    },
+    {
+     "claim": "Trading that catch-up pays before fees",
+     "result": "0.033% lost on each of 209 paper trades",
+     "passed": false,
+     "range": [
+      -5.405589874042036,
+      -3.3386124401913873,
+      -1.639030912746364
+     ]
+    },
+    {
+     "claim": "Trading that catch-up pays after fees",
+     "result": "1.633% lost on each of 209 paper trades",
+     "passed": false,
+     "range": [
+      -165.40558987404205,
+      -163.3386124401914,
+      -161.63903091274636
+     ]
+    }
+   ]
+  },
+  {
+   "title": "Daily ideas on prices from before the first study",
+   "data": "US shares, industries, Treasuries and currencies, 1929 to 2005, after costs of 0.03% a trade. Trading cost many times that before 1975, so this tests the ideas and not what anyone earned",
+   "rows": [
+    {
+     "claim": "Funds and markets keep moving the way they have moved for 3 to 12 months",
+     "result": "6 of 6 versions passed. Best Sharpe 0.67, against 0.39 since 2009",
+     "passed": true,
+     "range": [
+      0.4610264931014659,
+      0.6734246309556503,
+      0.8858227688098347
+     ]
+    },
+    {
+     "claim": "Sectors that lagged for 1 to 10 days bounce back",
+     "result": "0 of 3 versions passed. Best Sharpe −1.79, against −1.12 since 2009",
+     "passed": false,
+     "range": [
+      -1.9992512501698776,
+      -1.7919216613796447,
+      -1.5845920725894118
+     ]
+    },
+    {
+     "claim": "Sectors that led for 6 to 12 months keep leading",
+     "result": "0 of 2 versions passed. Best Sharpe 0.27, against −0.04 since 2009",
+     "passed": false,
+     "range": [
+      0.046870472348436804,
+      0.2695867983594009,
+      0.492303124370365
+     ]
+    },
+    {
+     "claim": "Leaving shares when the model sees stress adds return",
+     "result": "0 of 3 versions passed. Best Sharpe −0.04, against 0.58 since 2009",
+     "passed": false,
+     "range": [
+      -0.23586634103133333,
+      -0.04337591039752606,
+      0.14911452023628122
+     ]
+    },
+    {
+     "claim": "Holding fewer shares when volatility is high adds return",
+     "result": "0 of 2 versions passed. Best Sharpe −0.11, against 0.32 since 2009",
+     "passed": false,
+     "range": [
+      -0.3061371676343906,
+      -0.1108956024751226,
+      0.08434596268414542
+     ]
+    },
+    {
+     "claim": "Shares drift up around the end of the month",
+     "result": "Sharpe 0.52, against 0.00 since 2009",
+     "passed": true,
+     "range": [
+      0.32225146682587935,
+      0.5150297413970396,
+      0.7078080159681999
+     ]
+    },
+    {
+     "claim": "Leaving shares after a cluster of large moves adds return",
+     "result": "0 of 2 versions passed. Best Sharpe −0.08, against 0.45 since 2009",
+     "passed": false,
+     "range": [
+      -0.27187518891095996,
+      -0.08466774886254005,
+      0.10253969118587987
+     ]
+    }
+   ]
+  },
+  {
+   "title": "Signals scraped from the web",
+   "data": "Readers of nine Wikipedia articles since 2015, and futures positions published by the CFTC since 2006, against next week's returns",
+   "rows": [
+    {
+     "claim": "US shares do worse in the week after more people read about recessions and crashes",
+     "result": "0.04% a week better after the signal, well within luck",
+     "passed": false,
+     "range": [
+      -0.2784480300320804,
+      0.036036318106943764,
+      0.3505206662459679
+     ]
+    },
+    {
+     "claim": "US shares do worse in the week after more people read about the stock market",
+     "result": "0.14% a week worse after the signal, well within luck",
+     "passed": false,
+     "range": [
+      -0.47882689226797553,
+      -0.13886940435025463,
+      0.20108808356746627
+     ]
+    },
+    {
+     "claim": "US shares do better while asset managers hold unusually many S&P 500 futures",
+     "result": "0.07% a week worse after the signal, well within luck",
+     "passed": false,
+     "range": [
+      -0.3292987685628043,
+      -0.07364553023497218,
+      0.18200770809286
+     ]
+    },
+    {
+     "claim": "US shares do worse while hedge funds hold unusually many S&P 500 futures",
+     "result": "0.11% a week better after the signal, well within luck",
+     "passed": false,
+     "range": [
+      -0.15058687984760988,
+      0.10798547395412272,
+      0.3665578277558553
+     ]
+    },
+    {
+     "claim": "The Canadian dollar, euro and yen do worse while hedge funds hold unusually many of them",
+     "result": "0.04% a week worse after the signal, well within luck",
+     "passed": false,
+     "range": [
+      -0.10760943509056003,
+      -0.03594683409833976,
+      0.035715766893880514
+     ]
+    },
+    {
+     "claim": "10-year Treasuries do worse while hedge funds hold unusually many of their futures",
+     "result": "0.09% a week worse after the signal, well within luck",
+     "passed": false,
+     "range": [
+      -0.20425974418267426,
+      -0.08944735108109754,
+      0.025365042020479178
+     ]
+    }
+   ]
+  }
+ ],
+ "ideas": {
+  "T63G": {
+   "sharpe": 0.6698276236003299,
+   "low": 0.4426594969157119,
+   "high": 0.9047071486573995,
+   "passes": true
+  },
+  "T63S": {
+   "sharpe": 0.6734246309556503,
+   "low": 0.43630864383442985,
+   "high": 0.9061959426843947,
+   "passes": true
+  },
+  "T126G": {
+   "sharpe": 0.5543464582867383,
+   "low": 0.2964438005373805,
+   "high": 0.8273901069698519,
+   "passes": true
+  },
+  "T126S": {
+   "sharpe": 0.5854986308419015,
+   "low": 0.3285374829007955,
+   "high": 0.8365439115444586,
+   "passes": true
+  },
+  "T252G": {
+   "sharpe": 0.5799325896120155,
+   "low": 0.33479190426316674,
+   "high": 0.840722889635402,
+   "passes": true
+  },
+  "T252S": {
+   "sharpe": 0.5729941578639566,
+   "low": 0.34014054080211414,
+   "high": 0.8229343584574289,
+   "passes": true
+  },
+  "R1": {
+   "sharpe": -2.8710249769412495,
+   "low": -3.1840064208440535,
+   "high": -2.5860895993879547,
+   "passes": false
+  },
+  "R5": {
+   "sharpe": -2.0046395577226916,
+   "low": -2.2461515356561,
+   "high": -1.6971935867085797,
+   "passes": false
+  },
+  "R10": {
+   "sharpe": -1.7919216613796447,
+   "low": -2.0566392444005777,
+   "high": -1.5113139022242112,
+   "passes": false
+  },
+  "S126": {
+   "sharpe": 0.04298756145011228,
+   "low": -0.24014350445632884,
+   "high": 0.3056821987969539,
+   "passes": false
+  },
+  "S252": {
+   "sharpe": 0.2695867983594009,
+   "low": -0.001621706426076141,
+   "high": 0.5576490211052129,
+   "passes": false
+  },
+  "G30": {
+   "sharpe": -0.04337591039752606,
+   "low": -0.2681070649383694,
+   "high": 0.18628564907537037,
+   "passes": false
+  },
+  "G50": {
+   "sharpe": -0.08880898657433815,
+   "low": -0.32346004051120314,
+   "high": 0.14972003050718455,
+   "passes": false
+  },
+  "G70": {
+   "sharpe": -0.1798463130781783,
+   "low": -0.39809365701653066,
+   "high": 0.04645949112828127,
+   "passes": false
+  },
+  "VG": {
+   "sharpe": -0.1376288846325123,
+   "low": -0.34867125042931624,
+   "high": 0.07012525095458948,
+   "passes": false
+  },
+  "VS": {
+   "sharpe": -0.1108956024751226,
+   "low": -0.33503283016571145,
+   "high": 0.12894933713882575,
+   "passes": false
+  },
+  "M1": {
+   "sharpe": 0.5150297413970396,
+   "low": 0.3083512890030206,
+   "high": 0.7448373273666936,
+   "passes": true
+  },
+  "H80": {
+   "sharpe": -0.09436804692877548,
+   "low": -0.303292936132348,
+   "high": 0.12997792548528994,
+   "passes": false
+  },
+  "H90": {
+   "sharpe": -0.08466774886254005,
+   "low": -0.3078132494956779,
+   "high": 0.12466256910410597,
+   "passes": false
+  }
+ },
+ "waiting": "On two recorded days at the best US prices it saved 0.15 cents a share, averaged over 17 funds. On SPY and IWM it saved nothing that can be measured",
+ "years": [
+  "1929",
+  "2005"
+ ]
+}

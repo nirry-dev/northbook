@@ -2,11 +2,14 @@
 
 mod common;
 use common::*;
-use eframe::egui::{Key, Modifiers, vec2};
+use eframe::egui::accesskit::Role;
+use eframe::egui::{Event, Key, Modifiers, ViewportCommand, ViewportEvent, ViewportId, vec2};
 use egui_kittest::kittest::Queryable;
 use northbook::engine::{Act, Maker, Metric, Rule};
 use northbook::feed::{Link, Source};
+use northbook::orders::{Paper, Price, Route, Signal, State};
 use northbook::rules::Fx;
+use northbook::sim::Book;
 use northbook::ui::{Settings, Tab};
 
 const SIZE: [f32; 2] = [1440.0, 900.0];
@@ -33,13 +36,34 @@ macro_rules! w {
 #[test]
 fn tabs_by_click_and_key() {
     let mut h = open(SIZE, 1);
-    for (t, name) in [(Tab::Ideas, "Ideas"), (Tab::Execution, "Execution"), (Tab::Costs, "Costs"), (Tab::Alerts, "Alerts"), (Tab::Desk, "Desk")] {
+    for (t, name) in [(Tab::Ideas, "Ideas"), (Tab::Execution, "Execution"), (Tab::Costs, "Costs"), (Tab::Alerts, "Alerts"), (Tab::Orders, "Orders"), (Tab::Real, "Real data"), (Tab::Desk, "Desk")] {
         click(&mut h, name);
         assert_eq!(h.state().tab, t);
     }
     h.key_press_modifiers(Modifiers::CTRL, Key::Num4);
     h.run_steps(2);
     assert_eq!(h.state().tab, Tab::Costs);
+}
+
+#[test]
+fn real_data_shows_every_claim() {
+    let mut h = open(SIZE, 1);
+    tab(&mut h, Tab::Real);
+    let r = h.state().lab.real.clone();
+    let rows: Vec<_> = r.sections.iter().flat_map(|s| &s.rows).collect();
+    assert!(rows.len() >= 13);
+    h.get_by_label(&format!("{} of {} claims held up on real data.", rows.iter().filter(|q| q.passed).count(), rows.len()));
+    for q in rows {
+        h.get_by_label(&format!("{}. {}. {}", q.claim, q.result, if q.passed { "Passed" } else { "Failed" }));
+        // A range that passes lies on one side of zero.
+        assert!(!q.passed || q.range.is_none_or(|[lo, _, hi]| lo > 0.0 || hi < 0.0), "{}", q.claim);
+    }
+    // The older evidence is shown with the idea it belongs to.
+    tab(&mut h, Tab::Ideas);
+    let k = h.state().lab.ideas.iter().position(|i| i.id == "T63S").unwrap();
+    h.state_mut().ideas.sel = k;
+    h.run_steps(2);
+    h.get_by_label("Sharpe, 1929 to 2005");
 }
 
 #[test]
@@ -215,8 +239,28 @@ fn every_model_opens_and_closes() {
 }
 
 #[test]
-fn ideas_react_to_the_rules() {
+fn ideas_without_each_days_returns() {
     let mut h = open(SIZE, 1);
+    tab(&mut h, Tab::Ideas);
+    h.get_by_label("One of 31 ideas passed research. None survived the held-back years.");
+    h.get_by(|n| [n.label(), n.value()].into_iter().flatten().any(|l| l.starts_with("Costs, hedge and years are locked.")));
+    let j = h.state().ideas.judge;
+    for l in ["Trading costs", "Yearly cost of that hedge", "Research starts"] {
+        nudge(&mut h, l, Key::ArrowRight, 3);
+    }
+    click(&mut h, "Fixed");
+    click(&mut h, "Measure it among winners only");
+    assert!(h.state().ideas.judge == j);
+    // The pass marks still count.
+    nudge(&mut h, "Must beat luck by", Key::ArrowLeft, 45);
+    h.get_by(|n| [n.label(), n.value()].into_iter().flatten().any(|l| l.ends_with("of 31 ideas pass your rules.")));
+    click(&mut h, "Reset");
+    assert!(h.state().ideas.judge == j);
+}
+
+#[test]
+fn ideas_react_to_the_rules() {
+    let Some((mut h, _dir)) = open_daily(SIZE, 1) else { return };
     tab(&mut h, Tab::Ideas);
     h.get_by_label("One of 31 ideas passed research. None survived the held-back years.");
     assert_eq!(h.state().ideas.tried, 0);
@@ -306,9 +350,9 @@ fn alerts_fire_once_and_act() {
     assert_eq!(w!(h).eng.rules.len(), 1);
     let px = w!(h).eng.mid() / 100.0;
     w!(h).eng.set_rules(vec![
-        Rule { on: true, metric: Metric::Price, above: false, level: px - 0.15, act: Act::Pause },
-        Rule { on: true, metric: Metric::Price, above: false, level: px - 0.10, act: Act::StopQuoting },
-        Rule { on: false, metric: Metric::Price, above: true, level: 0.0, act: Act::StopQuoting },
+        Rule { on: true, metric: Metric::Price, above: false, level: px - 0.15, act: Act::Pause, lots: 1.0 },
+        Rule { on: true, metric: Metric::Price, above: false, level: px - 0.10, act: Act::StopQuoting, lots: 1.0 },
+        Rule { on: false, metric: Metric::Price, above: true, level: 0.0, act: Act::StopQuoting, lots: 1.0 },
     ]);
     w!(h).shock();
     run(&mut h, 200.0);
@@ -329,7 +373,7 @@ fn alerts_fire_once_and_act() {
 #[test]
 fn connecting_without_ibkr_explains_itself() {
     let mut h = open(SIZE, 1);
-    click(&mut h, "Connect IBKR");
+    click(&mut h, "Prices");
     click(&mut h, "TWS, paper");
     // Port 9 stands in for "nothing is running".
     northbook::feed::connect(h.state().world.clone(), 9, "SPY".into(), || ());
@@ -353,7 +397,7 @@ fn a_whole_day_ends_cleanly() {
     let (over, now) = { let w = w.lock().unwrap(); (w.over, w.eng.now) };
     assert!(over && now > 23000);
     h.get_by_label("Simulated market, closed");
-    for t in [Tab::Ideas, Tab::Execution, Tab::Costs, Tab::Alerts, Tab::Desk] {
+    for t in [Tab::Ideas, Tab::Execution, Tab::Costs, Tab::Alerts, Tab::Orders, Tab::Real, Tab::Desk] {
         tab(&mut h, t);
     }
     click(&mut h, "New day");
@@ -413,4 +457,389 @@ fn frames_are_quick() {
     }
     println!("desk frame {desk:.1} ms, re-judging 31 ideas {judge:.1} ms, slowest engine second {worst:.1} ms");
     assert!(desk < 40.0 && judge < 120.0 && worst < 60.0);
+}
+
+#[test]
+fn the_orders_page_sets_the_route_and_limits() {
+    use northbook::orders::{Limits, Route, State};
+    let mut h = open(SIZE, 1);
+    h.key_press_modifiers(Modifiers::CTRL, Key::Num6);
+    h.run_steps(2);
+    assert_eq!(h.state().tab, Tab::Orders);
+    for r in [Route::Practice, Route::Ask, Route::Hold, Route::Send, Route::Tell] {
+        click(&mut h, r.name());
+        assert_eq!(w!(h).orders.route, r);
+    }
+    click(&mut h, "Calls and puts");
+    click(&mut h, "60 days");
+    click(&mut h, "2% out");
+    let with = w!(h).orders.with;
+    assert_eq!((with.options, with.days, with.away), (true, 60, 0.02));
+    click(&mut h, "Shares");
+    click(&mut h, "Skip trades that can't cover costs");
+    assert!(!w!(h).orders.with.options && !w!(h).orders.limits.worth);
+    assert_eq!(Limits { worth: true, ..w!(h).orders.limits }, Limits::default());
+    // A waiting order can be skipped here, or from the bar on any other page, but not sent without an account.
+    click(&mut h, Route::Ask.name());
+    let ask = |h: &mut H| {
+        let s = northbook::orders::Signal { symbol: "SPY".into(), shares: 100.0, why: "test".into(), price: northbook::orders::Price::Ibkr, bid: 20.0, ask: 20.01, edge: None };
+        let k = w!(h).orders.add(&s, 20.03, State::Waiting, None);
+        h.run_steps(3);
+        k
+    };
+    let k = ask(&mut h);
+    h.get_by_label("One order is waiting for you.");
+    click(&mut h, "Send");
+    assert_eq!(w!(h).orders.find(&k).unwrap().state, State::Waiting);
+    click(&mut h, "Skip");
+    assert_eq!(w!(h).orders.find(&k).unwrap().state, State::Skipped);
+    let k = ask(&mut h);
+    tab(&mut h, Tab::Costs);
+    h.get_by_label("Buy 100 SPY at $20.03 or less");
+    click(&mut h, "Skip");
+    assert_eq!(w!(h).orders.find(&k).unwrap().state, State::Skipped);
+    // The stop button turns the account route off and says so on every page.
+    tab(&mut h, Tab::Orders);
+    click(&mut h, "Stop everything");
+    assert_eq!(w!(h).orders.route, Route::Tell);
+    click(&mut h, "Dismiss");
+    assert!(w!(h).orders.alarm().is_none());
+    click(&mut h, "Daily ideas");
+    assert!(h.state().orders.daily);
+    click(&mut h, "Live signals");
+    click(&mut h, "Set one up");
+    assert_eq!(h.state().tab, Tab::Alerts);
+}
+
+/// Waiting orders on a connected account, newest first as the page lists them.
+fn asked(h: &mut H, shares: &[f64]) -> Vec<String> {
+    let mut w = w!(h);
+    let o = &mut w.orders;
+    (o.route, o.paper, o.positions_in, o.pnl) = (Route::Ask, Paper::Live { account: "DU0000000".into(), stand_in: false }, true, Some(0.0));
+    let k: Vec<String> = shares.iter().map(|n| o.add(&Signal { symbol: "SPY".into(), shares: *n, why: "test".into(), price: Price::Ibkr, bid: 20.0, ask: 20.01, edge: None }, 20.03, State::Waiting, None)).collect();
+    k.into_iter().rev().collect()
+}
+fn states(h: &H, keys: &[String]) -> Vec<bool> {
+    let mut w = w!(h);
+    keys.iter().map(|k| w.orders.find(k).unwrap().state == State::Waiting).collect()
+}
+
+#[test]
+fn a_click_reaches_only_the_order_it_was_meant_for() {
+    let mut h = open_at(SIZE, 1, 1.0 / 60.0);
+    tab(&mut h, Tab::Orders);
+    let k = asked(&mut h, &[1.0, 2.0, 3.0]);
+    h.run_steps(60);
+    let first = |h: &mut H, label: &str| h.get_all_by_label(label).next().unwrap().click();
+    // Until the account has been read, a yes would only be refused, so it can't be given.
+    for (positions, pnl) in [(false, Some(0.0)), (true, None)] {
+        (w!(h).orders.positions_in, w!(h).orders.pnl) = (positions, pnl);
+        h.run_steps(2);
+        first(&mut h, "Send");
+        h.run_steps(3);
+        click(&mut h, "Send all");
+        assert_eq!(states(&h, &k), [true; 3]);
+    }
+    (w!(h).orders.positions_in, w!(h).orders.pnl) = (true, Some(0.0));
+    h.run_steps(2);
+    // The second click of a double click lands on the order that moved up. It must stay.
+    first(&mut h, "Send");
+    h.run_steps(1);
+    first(&mut h, "Send");
+    h.run_steps(1);
+    assert_eq!(states(&h, &k), [false, true, true]);
+    // An order that arrives just before the click takes the first place. It must stay too, and so must the one meant.
+    h.run_steps(60);
+    let new = asked(&mut h, &[4.0]);
+    h.run_steps(1);
+    first(&mut h, "Send");
+    h.run_steps(1);
+    click(&mut h, "Skip all");
+    assert_eq!((states(&h, &new), states(&h, &k)), (vec![true], vec![false, true, true]));
+    // Once the list has stood still, the buttons work.
+    h.run_steps(60);
+    first(&mut h, "Skip");
+    h.run_steps(60);
+    assert_eq!((states(&h, &new), states(&h, &k)), (vec![false], vec![false, true, true]));
+    click(&mut h, "Send all");
+    assert_eq!(states(&h, &k), [false; 3]);
+}
+
+#[test]
+fn daily_orders_need_the_account() {
+    let mut h = open(SIZE, 1);
+    tab(&mut h, Tab::Orders);
+    let ideas = r#"{"asof":"2026-12-18","trade_on":"2099-12-21","close":{"SPY":716.2,"XLE":45.0},"ideas":[{"id":"R5","family":"Reversal","claim":"Losers bounce","verdict":"Failed.","weights":{"XLE":0.5}}]}"#;
+    (h.state_mut().orders.daily, h.state_mut().orders.ideas) = (true, serde_json::from_str(ideas).ok());
+    h.run_steps(3);
+    click(&mut h, "Prepare these orders");
+    assert!(w!(h).orders.list.is_empty());
+    asked(&mut h, &[]);
+    h.run_steps(3);
+    click(&mut h, "Prepare these orders");
+    let w = w!(h);
+    assert!(w.orders.list.len() == 1 && w.orders.list[0].symbol == "XLE" && w.orders.list[0].state == State::Waiting);
+}
+
+#[test]
+fn editing_a_trading_alert_switches_it_off() {
+    let mut h = open(SIZE, 1);
+    tab(&mut h, Tab::Alerts);
+    let r = Rule { on: true, metric: Metric::Price, above: true, level: 1e6, act: Act::Buy, lots: 1.0 };
+    w!(h).eng.set_rules(vec![r, Rule { act: Act::Tell, ..r }]);
+    h.run_steps(3);
+    let below = |h: &mut H, i: usize| {
+        h.get_all_by_label("falls below").nth(i).unwrap().click();
+        h.run_steps(3);
+        let r = w!(h).eng.rules[i];
+        (r.on, r.above)
+    };
+    assert_eq!(below(&mut h, 0), (false, false));
+    assert_eq!(below(&mut h, 1), (true, false));
+    assert!(w!(h).orders.list.is_empty());
+}
+
+#[test]
+fn a_number_counts_once_it_is_finished() {
+    let mut h = open(SIZE, 1);
+    tab(&mut h, Tab::Orders);
+    asked(&mut h, &[]);
+    (w!(h).orders.route, w!(h).orders.pnl) = (Route::Send, Some(-120.0));
+    h.run_steps(3);
+    // The account is down $120. On the way from 250 to 500 stand 5 and 50, which would have stopped everything.
+    let loss = |h: &H| w!(h).orders.limits.loss;
+    let field = |h: &H| h.get_by_role_and_label(Role::SpinButton, "Stop after losing").rect().center();
+    let typed = |h: &mut H, end: &dyn Fn(&mut H), text: &str, was: f64| {
+        h.get_by_role_and_label(Role::SpinButton, "Stop after losing").click();
+        h.run_steps(3);
+        for c in text.chars() {
+            h.event(Event::Text(c.into()));
+            h.run_steps(1);
+            assert!(loss(h) == was && w!(h).orders.past().is_none(), "{c}: {}", loss(h));
+        }
+        end(h);
+        h.run_steps(3);
+    };
+    typed(&mut h, &|h| h.key_press(Key::Enter), "500", 250.0);
+    assert_eq!(loss(&h), 500.0);
+    typed(&mut h, &|h| h.key_press(Key::Tab), "300", 500.0);
+    assert_eq!(loss(&h), 300.0);
+    // Dragged down to the bottom and back up, it counts where it is let go.
+    let p = field(&h);
+    h.drag_at(p);
+    h.run_steps(1);
+    for dx in [-20.0, -300.0, -20.0, 12.0] {
+        h.hover_at(p + vec2(dx, 0.0));
+        h.run_steps(2);
+        assert_eq!(loss(&h), 300.0, "{dx}");
+    }
+    h.drop_at(p + vec2(12.0, 0.0));
+    h.run_steps(3);
+    assert!(loss(&h) > 120.0 && loss(&h) != 300.0, "{}", loss(&h));
+    // The same for the level of an alert that is on.
+    tab(&mut h, Tab::Alerts);
+    w!(h).eng.set_rules(vec![Rule { on: true, metric: Metric::Price, above: true, level: 900.0, act: Act::Tell, lots: 1.0 }]);
+    h.run_steps(3);
+    h.get_by_role(Role::SpinButton).click();
+    h.run_steps(3);
+    for c in "800".chars() {
+        h.event(Event::Text(c.into()));
+        h.run_steps(1);
+        assert_eq!(w!(h).eng.rules[0].level, 900.0);
+    }
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+    assert!(w!(h).eng.rules[0].level == 800.0 && w!(h).eng.rules[0].on);
+}
+
+#[test]
+fn the_pages_say_what_is_not_watched_sent_or_certain() {
+    let mut h = open(SIZE, 1);
+    let says = |h: &H, s: &str| h.query_all_by(|n| [n.label(), n.value()].into_iter().flatten().any(|l| l == s)).count() > 0;
+    let price = Rule { on: true, metric: Metric::Price, above: false, level: 590.0, act: Act::Tell, lots: 1.0 };
+    let stress = Rule { metric: Metric::Stress, above: true, level: 60.0, ..price };
+    // In the first half hour of live prices an alert on the price works, and one on stress can't yet.
+    {
+        let mut w = w!(h);
+        w.go_live(Source::Ib { symbol: "SPY".into(), stand_in: false }, 60_000.0);
+        w.eng.set_rules(vec![stress]);
+        w.quote(0.0, Book { pb: 59_999.0, qb: 3.0, pa: 60_001.0, qa: 3.0 });
+    }
+    tab(&mut h, Tab::Alerts);
+    assert!(says(&h, "No alert is watching the market yet.") && says(&h, "Waits for the models"));
+    assert!(says(&h, "One alert waits until the models have seen half an hour of prices, about 32 minutes from now."));
+    w!(h).eng.set_rules(vec![stress, price]);
+    h.run_steps(3);
+    assert!(says(&h, "One alert is watching the market.") && says(&h, "Now $600.00") && says(&h, "SPY live from IBKR"));
+    // Prices that have stopped show their age.
+    w!(h).heard -= std::time::Duration::from_secs(45);
+    h.run_steps(3);
+    assert!(says(&h, "SPY from IBKR, last price 45 s ago"));
+    // The route is off, but a position is still being sold.
+    tab(&mut h, Tab::Orders);
+    asked(&mut h, &[]);
+    let (tx, _rx) = std::sync::mpsc::channel();
+    {
+        let mut w = w!(h);
+        let o = &mut w.orders;
+        o.held.insert("SPY".into(), northbook::orders::Held { symbol: "SPY".into(), opt: None, n: 100.0, cost: 600.0, id: 0 });
+        (o.route, o.send, o.pnl) = (Route::Send, Some(tx), Some(0.0));
+        o.close("SPY", "test", Price::Ibkr, 600.0, 600.01);
+        o.route = Route::Tell;
+    }
+    h.run_steps(3);
+    assert!(says(&h, "Signals are written down. SPY is still being sold."));
+    // Part of an order filled, and IBKR's list may not count it yet.
+    {
+        let mut w = w!(h);
+        let k = w.orders.list[0].key.clone();
+        w.orders.fill(&k, "e1", 40.0, 600.0);
+        w.orders.finish(&k, State::Cancelled, "Not filled within a minute");
+    }
+    h.run_steps(3);
+    assert!(says(&h, "Sell 100 SPY at $599.69 or more. Cancelled. 40 of 100 filled at $600.00. Not filled within a minute"));
+    assert!(says(&h, "counting a trade"));
+    w!(h).orders.link(true, false);
+    h.run_steps(3);
+    assert!(says(&h, "TWS has lost its connection to IBKR. Nothing can be sent or cancelled until it is back."));
+    // A route to the account says when that can't be reached, and which routes still go out after the loss limit.
+    let head = |h: &mut H, set: &dyn Fn(&mut northbook::orders::Orders)| {
+        set(&mut w!(h).orders);
+        h.run_steps(3);
+        ["TWS has lost its connection to IBKR, so nothing is sent.", "The paper account isn't connected, so nothing is sent.", "Orders go straight to the paper account.", "Signals are written down. Closing a position still goes out.",
+            "Your loss limit stopped everything but closing a position, which still follows: send it at once. Pick a route to start again.", "Signals are written down. Nothing is ordered."].iter().map(|s| says(h, s)).collect::<Vec<_>>()
+    };
+    let only = |on: &[usize]| (0..6).map(|n| on.contains(&n)).collect::<Vec<_>>();
+    assert_eq!(head(&mut h, &|o| { o.stop("test"); o.choose(Route::Send) }), only(&[0]));
+    assert_eq!(head(&mut h, &|o| { o.link(false, false); o.paper = Paper::Off }), only(&[1]));
+    assert_eq!(head(&mut h, &|o| (o.paper, o.positions_in, o.pnl) = (Paper::Live { account: "DU0000000".into(), stand_in: false }, true, Some(0.0))), only(&[2]));
+    assert_eq!(head(&mut h, &|o| o.halt("test", true)), only(&[3, 4]));
+    // Closing goes out only where there is a way.
+    assert_eq!(head(&mut h, &|o| o.link(true, false)), only(&[0, 4]));
+    assert_eq!(head(&mut h, &|o| { o.link(false, false); o.paper = Paper::Off }), only(&[1, 4]));
+    assert_eq!(head(&mut h, &|o| (o.paper, o.positions_in, o.pnl) = (Paper::Live { account: "DU0000000".into(), stand_in: false }, true, Some(0.0))), only(&[3, 4]));
+    // "Only tell me" is on by then, and a click on it stops closing positions too.
+    click(&mut h, Route::Tell.name());
+    assert_eq!(head(&mut h, &|_| ()), only(&[5]));
+    assert_eq!(head(&mut h, &|o| { o.choose(Route::Send); o.halt("test", true) }), only(&[3, 4]));
+    click(&mut h, "Stop everything");
+    assert_eq!(head(&mut h, &|_| ()), only(&[5]));
+    click(&mut h, Route::Tell.name());
+    click(&mut h, Route::Send.name());
+    assert_eq!(head(&mut h, &|_| ()), only(&[2]));
+    // An alert that would close a position waits for the market, and its profit is the account's.
+    let close = Rule { act: Act::Close, level: 610.0, ..price };
+    let profit = Rule { metric: Metric::YourPnl, level: -200.0, ..close };
+    {
+        let mut w = w!(h);
+        w.eng.set_rules(vec![close, profit]);
+        (w.shut, w.orders.pnl) = (true, Some(-12.0));
+        w.pass(1.0);
+    }
+    tab(&mut h, Tab::Alerts);
+    assert!(says(&h, "No alert is watching the market yet.") && says(&h, "Now $600.00, past the limit. Waits for the market to open") && says(&h, "Now −$12 in the paper account. Waits for the market to open"));
+    (w!(h).shut, w!(h).orders.pnl) = (false, None);
+    w!(h).pass(1.1);
+    h.run_steps(3);
+    assert!(says(&h, "Now $600.00, past the limit. Waits for a new price") && says(&h, "Waits for the paper account"));
+    // Ticked while the market is closed and the price past its limit, it will not sell at the open, so no page may say so.
+    w!(h).shut = true;
+    w!(h).eng.change_rule(0, Rule { on: false, ..close });
+    w!(h).eng.change_rule(0, close);
+    w!(h).pass(1.2);
+    h.run_steps(3);
+    assert!(says(&h, "Now $600.00, past the limit. It waits for the next time"));
+    w!(h).shut = false;
+    w!(h).quote(1.3, Book { pb: 59_999.0, qb: 3.0, pa: 60_001.0, qa: 3.0 });
+    let n = w!(h).orders.list.len();
+    w!(h).pass(9.0);
+    h.run_steps(3);
+    assert!(says(&h, "One alert is watching the market.") && says(&h, "Now $600.00, past the limit. It waits for the next time") && w!(h).orders.list.len() == n);
+    // It names the route that such an alert really takes.
+    let more = "Changing one switches it off, so tick it again when it's ready.";
+    assert!(says(&h, &format!("Alerts that trade follow the Orders page, now set to: send it at once. {more}")));
+    w!(h).orders.halt("test", true);
+    h.run_steps(3);
+    assert!(says(&h, &format!("Your loss limit stopped alerts that buy or sell. One that closes a position still follows: send it at once. {more}")));
+    w!(h).orders.stop("test");
+    h.run_steps(3);
+    assert!(says(&h, &format!("Alerts that trade follow the Orders page, now set to: only tell me. {more}")));
+    // Nothing is watched any more once the prices have stopped.
+    w!(h).link = Link::Failed("gone".into());
+    h.run_steps(3);
+    assert!(says(&h, "No alert is watching the market. Its prices have stopped."));
+}
+
+#[test]
+fn an_alert_shows_after_an_earlier_one_was_dismissed() {
+    let mut h = open(SIZE, 1);
+    let tell = Rule { on: true, metric: Metric::Price, above: false, level: 590.0, act: Act::Tell, lots: 1.0 };
+    w!(h).eng.set_rules(vec![tell]);
+    // Prices are connected twice, and each time the alert goes off.
+    for mid in [58_000.0, 57_000.0] {
+        {
+            let mut w = w!(h);
+            w.go_live(Source::Ib { symbol: "SPY".into(), stand_in: false }, 60_000.0);
+            for (t, m) in [(0.0, 60_000.0), (120.0, mid)] {
+                w.quote(t, Book { pb: m - 1.0, qb: 3.0, pa: m + 1.0, qa: 3.0 });
+                w.pass(t + 2.0);
+            }
+        }
+        h.run_steps(3);
+        let text = format!("Price is ${:.2}, below your $590.00 limit", mid / 100.0);
+        assert!(h.query_by_label(&text).is_some());
+        click(&mut h, "Dismiss");
+        assert!(h.query_by_label(&text).is_none());
+    }
+}
+
+/// Ask the window to close, and say what the app told the window to do about it.
+fn close(h: &mut H) -> Vec<ViewportCommand> {
+    h.input_mut().viewports.entry(ViewportId::ROOT).or_default().events.push(ViewportEvent::Close);
+    h.step();
+    h.output().viewport_output[&ViewportId::ROOT].commands.clone()
+}
+
+#[test]
+fn closing_with_open_orders_asks_first() {
+    let mut h = open(SIZE, 1);
+    assert!(!close(&mut h).contains(&ViewportCommand::CancelClose), "nothing is open, so nothing should stop it");
+    let s = Signal { symbol: "SPY".into(), shares: 5.0, why: "test".into(), price: Price::Ibkr, bid: 715.9, ask: 715.91, edge: None };
+    h.state().world.lock().unwrap().orders.add(&s, 716.27, State::Working, None);
+    assert!(close(&mut h).contains(&ViewportCommand::CancelClose));
+    h.run_steps(2);
+    h.get_by_label("One order is still open");
+    click(&mut h, "Stay");
+    assert!(h.query_by_label("One order is still open").is_none());
+    // Cancelling stops new orders too, and leaves the window open until the broker has answered.
+    close(&mut h);
+    h.run_steps(2);
+    click(&mut h, "Cancel them first");
+    assert!(h.query_by_label("One order is still open").is_none());
+    assert_eq!(h.state().world.lock().unwrap().orders.route, Route::Tell);
+    assert!(close(&mut h).contains(&ViewportCommand::CancelClose));
+    h.run_steps(2);
+    click(&mut h, "Leave them open");
+    assert!(!close(&mut h).contains(&ViewportCommand::CancelClose), "the user has decided");
+    // A position on its way out needs the app too, between two sales as well.
+    let mut h = open(SIZE, 1);
+    asked(&mut h, &[]);
+    {
+        let mut w = w!(h);
+        w.orders.positions_in = false;
+        w.orders.close("SPY", "test", Price::Ibkr, 600.0, 600.01);
+        assert_eq!((w.orders.open(), w.orders.closing()), (0, vec!["SPY"]));
+    }
+    assert!(close(&mut h).contains(&ViewportCommand::CancelClose));
+    h.run_steps(2);
+    h.get_by_label("SPY is still being sold");
+    h.get_by_label("Northbook can't go on selling SPY once it is closed.");
+    assert!(h.query_by_label("Cancel them first").is_none());
+    click(&mut h, "Close anyway");
+    assert!(!close(&mut h).contains(&ViewportCommand::CancelClose));
+    // Once an order is done it no longer holds the window.
+    let mut h = open(SIZE, 1);
+    let k = h.state().world.lock().unwrap().orders.add(&s, 716.27, State::Working, None);
+    h.state().world.lock().unwrap().orders.set(&k, State::Filled, "");
+    assert!(!close(&mut h).contains(&ViewportCommand::CancelClose));
 }

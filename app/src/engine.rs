@@ -1,15 +1,18 @@
 //! The ten models running online from one stream of quotes and trades. Port of terminal/engine.py.
 //!
 //! Two shadow market makers run side by side on the same market: one with the user's settings, one
-//! with the defaults, so every change has something to be judged against. Neither sends orders.
+//! with the defaults, so every change has something to be judged against. Neither sends orders. A rule
+//! that asks for a trade only says so here; `World::react` decides what becomes of it.
 
 use crate::math::*;
 use crate::models::*;
 use crate::mt::Mt;
+use crate::options;
 use crate::rules::Fees;
 use crate::sim::Book;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 pub const FEE_ADD: f64 = 100.0 * (0.0035 * 1.000735 + 0.0002 + 0.000003);
 pub const FEE_TAKE: f64 = FEE_ADD + 100.0 * 0.0030;
@@ -18,6 +21,10 @@ const H: usize = 30;
 const MARK: usize = 10;
 pub const PARENT: f64 = 1200.0;
 const KEEP: usize = 7200;
+/// A trade further outside the quote than this share of the price, and than five spreads, was agreed elsewhere or earlier
+/// and is only reported now. On recorded days none of IEX's own 613,000 trades strayed so far, and 20 of Nasdaq's 3.4
+/// million. Of those reported nationwide one in 5,000 did, by up to 9.7%, and would pull the price level and the forecast.
+const FAR: f64 = 0.001;
 pub const REGIMES: [&str; 3] = ["calm", "active", "stress"];
 
 /// Regulatory fees on a sale, ticks a share, at a given price in ticks.
@@ -180,6 +187,32 @@ pub struct Account {
     pub cash: f64,
     pub fees: f64,
     pub fills: Vec<(f64, f64, f64)>,
+    pub opts: Vec<Lot>,
+    /// What the options are worth now, in dollars.
+    pub opt: f64,
+}
+
+/// Practice options, priced by the model since no market quotes them here.
+#[derive(Clone, Copy, Debug)]
+pub struct Lot {
+    pub call: bool,
+    pub strike: f64,
+    /// Days to expiry when bought, and when that was.
+    pub days: f64,
+    pub t: f64,
+    pub n: f64,
+}
+
+impl Lot {
+    /// Model value in dollars a share. `mid` is in cents and `vol` is yearly.
+    pub fn worth(&self, t: f64, mid: f64, vol: f64) -> options::Greeks {
+        options::price(mid / 100.0, self.strike, (self.days - (t - self.t) / 86400.0) / 365.0, vol, self.call)
+    }
+    /// More than 1% in the money, halfway between the choices the app offers.
+    pub fn inside(&self, mid: f64) -> bool {
+        let s = mid / 100.0;
+        (if self.call { s - self.strike } else { self.strike - s }) > 0.01 * s
+    }
 }
 
 impl Account {
@@ -189,8 +222,11 @@ impl Account {
         self.fees += Fees::TIERED.order(lots.abs() * 100.0, px / 100.0, lots < 0.0, true);
         self.fills.push((t, lots, px));
     }
+    pub fn mark(&mut self, t: f64, mid: f64, vol: f64) {
+        self.opt = self.opts.iter().map(|o| 100.0 * o.n * o.worth(t, mid, vol).price).sum();
+    }
     pub fn net(&self, mid: f64) -> f64 {
-        self.cash + self.q * mid - self.fees
+        self.cash + self.q * mid + self.opt - self.fees
     }
 }
 
@@ -205,6 +241,9 @@ pub enum Metric {
     Spread,
     Price,
 }
+
+/// What an alert waits for when its value comes from the models.
+pub const MODELS: &str = "the models";
 
 impl Metric {
     pub const ALL: [Metric; 8] = [Metric::Stress, Metric::Shortfall, Metric::Position, Metric::MakerPnl, Metric::YourPnl, Metric::Forecast, Metric::Spread, Metric::Price];
@@ -237,15 +276,28 @@ pub enum Act {
     Tell,
     StopQuoting,
     Pause,
+    Buy,
+    Sell,
+    /// Buy if the forecast is up, sell if it is down.
+    Follow,
+    Close,
 }
 
 impl Act {
-    pub const ALL: [Act; 3] = [Act::Tell, Act::StopQuoting, Act::Pause];
+    pub const ALL: [Act; 7] = [Act::Tell, Act::StopQuoting, Act::Pause, Act::Buy, Act::Sell, Act::Follow, Act::Close];
+    /// A signal to trade, handled by the route on the Orders page.
+    pub fn trades(self) -> bool {
+        matches!(self, Act::Buy | Act::Sell | Act::Follow | Act::Close)
+    }
     pub fn name(self) -> &'static str {
         match self {
             Act::Tell => "tell me",
             Act::StopQuoting => "stop quoting",
             Act::Pause => "pause the market",
+            Act::Buy => "buy",
+            Act::Sell => "sell",
+            Act::Follow => "trade the forecast",
+            Act::Close => "close my position",
         }
     }
 }
@@ -257,6 +309,21 @@ pub struct Rule {
     pub above: bool,
     pub level: f64,
     pub act: Act,
+    /// Hundreds of shares, or option contracts, for a rule that trades.
+    #[serde(default = "one")]
+    pub lots: f64,
+}
+
+fn one() -> f64 {
+    1.0
+}
+
+/// A rule that wants a trade.
+#[derive(Clone, Debug)]
+pub struct Fired {
+    pub act: Act,
+    pub lots: f64,
+    pub why: String,
 }
 
 #[derive(Clone, Debug)]
@@ -361,6 +428,20 @@ struct Second {
     px: f64,
 }
 
+/// How many alerts have fired. New prices start a new engine, and what the user has dismissed goes by this number.
+static ALERTS: AtomicU64 = AtomicU64::new(0);
+
+/// Where an alert stands.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Arm {
+    Ready,
+    /// Its value went past the limit while it could do nothing, and the user knows. It fires once it can, if the value is
+    /// past it then. Back inside from this second on, it is ready again.
+    Owed(usize),
+    /// It fired, or was past its limit from the start. Back inside from this second on, it is ready again.
+    Spent(usize),
+}
+
 pub struct Engine {
     pub book: Option<Book>,
     pub now: usize,
@@ -406,10 +487,18 @@ pub struct Engine {
     pub ofi_xy: [Vec<f64>; 2],
     pub quotes: Quotes,
     pub rules: Vec<Rule>,
-    /// When each rule was last past its limit; none if it is ready to fire.
-    tripped: Vec<Option<usize>>,
-    alerts: u64,
+    /// Where each rule stands.
+    arms: Vec<Arm>,
+    /// Alerts that went past their limit just now and have to wait, and what there is to say about each.
+    pub owed: Vec<(Rule, String)>,
+    /// The paper account's profit today, when that is the one that counts, and none in it while IBKR has not sent it.
+    pub account: Option<Option<f64>>,
+    /// What closing a position has to wait for.
+    pub barred: Option<&'static str>,
+    /// Prices come as fast as the market makes them, so the models take half an hour to get ready.
+    pub live: bool,
     pub pause: bool,
+    pub fired: Vec<Fired>,
     pub log: VecDeque<Note>,
     pub signed: usize,
     rng: Mt,
@@ -424,8 +513,8 @@ impl Engine {
             fee_sell: fs, maker, mine: Shadow::new(fs), base: Shadow::new(fs), you: Account::default(), level: None, hawkes: None, hawkes_fit: (1.0, 0), garch: None, hmm: None,
             x: 0.0, p: 0.0, bars: vec![], sig: vec![], rv: vec![], reg: vec![], var: 0.0, state: [1.0, 0.0, 0.0], k: 1.5, w: [0.0; 4], fr2: 0.0, typical: 15.0,
             edge: Edge::sceptic(), raw: Edge::sceptic(), marked: 0, ew: 0.0, cap: 9.0, tail: None, sale: None, kyle: Slope::default(), kyle_xy: Default::default(),
-            ofi: Slope::default(), ofi_next: Slope::default(), ofi_xy: Default::default(), quotes: Quotes::default(), tripped: vec![None; rules.len()], rules, alerts: 0,
-            pause: false, log: VecDeque::new(), signed: 0, rng: Mt::new(1),
+            ofi: Slope::default(), ofi_next: Slope::default(), ofi_xy: Default::default(), quotes: Quotes::default(), arms: vec![Arm::Ready; rules.len()], owed: vec![], account: None, barred: None, rules, live: false,
+            pause: false, fired: vec![], log: VecDeque::new(), signed: 0, rng: Mt::new(1),
         }
     }
 
@@ -440,9 +529,90 @@ impl Engine {
         self.log.push_back(Note { t: self.now as f64, who, text, alert });
     }
 
+    /// Replace every alert. Each can fire as soon as its limit is passed.
     pub fn set_rules(&mut self, rules: Vec<Rule>) {
-        self.tripped = vec![None; rules.len()];
+        self.arms = vec![Arm::Ready; rules.len()];
         self.rules = rules;
+    }
+
+    pub fn add_rule(&mut self, r: Rule) {
+        self.rules.push(r);
+        self.arms.push(Arm::Ready);
+    }
+
+    pub fn remove_rule(&mut self, i: usize) {
+        self.rules.remove(i);
+        self.arms.remove(i);
+    }
+
+    /// Edit one alert and leave the others as they are. One that trades is switched off by any change but its own
+    /// tick, so it cannot act half finished, and once ticked it waits for its limit to be crossed. If its value is not
+    /// known yet there is nothing to cross, so it fires as soon as that turns out to be past the limit.
+    pub fn change_rule(&mut self, i: usize, r: Rule) {
+        let old = std::mem::replace(&mut self.rules[i], r);
+        if r.act.trades() {
+            let ticked = r == Rule { on: true, ..old } && !old.on;
+            self.rules[i].on = ticked;
+            if ticked {
+                self.arms[i] = self.fresh(&r);
+            }
+        } else if r.metric != old.metric || r.above != old.above {
+            self.arms[i] = Arm::Ready;
+        }
+    }
+
+    fn fresh(&self, r: &Rule) -> Arm {
+        if self.known(r) && self.past(r) { Arm::Spent(self.now) } else { Arm::Ready }
+    }
+
+    /// Whose profit "your profit" is: the paper account's today, or the practice account's. An alert that is past its limit
+    /// only because this changed has not been crossed. One that only tells may still say so when a profit comes in.
+    pub fn whose(&mut self, account: Option<Option<f64>>) {
+        let other = account.is_some() != self.account.is_some();
+        self.account = account;
+        for i in (0..self.rules.len()).filter(|_| other) {
+            let r = self.rules[i];
+            if r.metric == Metric::YourPnl {
+                // Not known yet, it may turn out to be past the limit.
+                self.arms[i] = if r.act.trades() && !self.known(&r) { Arm::Spent(self.now) } else { self.fresh(&r) };
+            }
+        }
+    }
+
+    /// Whether an alert has to see its value back inside the limit before it can fire.
+    pub fn spent(&self, i: usize) -> bool {
+        matches!(self.arms[i], Arm::Spent(_))
+    }
+
+    /// Alerts that would have closed a position, and wait until that can be done.
+    pub fn owing(&self) -> Vec<Rule> {
+        self.rules.iter().zip(&self.arms).filter(|(_, a)| matches!(a, Arm::Owed(_))).map(|(r, _)| *r).collect()
+    }
+
+    /// Prices of the same stock go on after a break, so alerts stand where they stood. The clock starts again.
+    pub fn resume(&mut self, old: &Engine) {
+        self.arms = old.arms.iter().map(|a| match a {
+            Arm::Spent(_) => Arm::Spent(60),
+            Arm::Owed(_) => Arm::Owed(60),
+            a => *a,
+        }).collect();
+        self.account = old.account;
+    }
+
+    /// Whether an alert's value is known. Live prices, their spread and your own profit are from the first quote on.
+    /// Everything else, and any trade on the forecast, needs the models. The simulator and recorded days race through
+    /// their first half hour, and nothing fires in it.
+    pub fn known(&self, r: &Rule) -> bool {
+        (r.metric != Metric::YourPnl || self.account != Some(None))
+            && (self.ready() || self.live && self.book.is_some() && r.act != Act::Follow && matches!(r.metric, Metric::Price | Metric::Spread | Metric::YourPnl))
+    }
+
+    /// What an alert has to wait for before it can fire, or none.
+    pub fn waits(&self, r: &Rule) -> Option<&'static str> {
+        if !self.known(r) {
+            return Some(if r.metric == Metric::YourPnl && self.account == Some(None) { "the paper account" } else { MODELS });
+        }
+        self.barred.filter(|_| r.act == Act::Close)
     }
 
     pub fn ready(&self) -> bool {
@@ -451,6 +621,16 @@ impl Engine {
 
     pub fn mid(&self) -> f64 {
         self.book.map_or(f64::NAN, |b| b.mid())
+    }
+
+    /// The volatility model's forecast as a yearly rate. This session's moves, stretched to a year.
+    pub fn vol(&self) -> f64 {
+        options::yearly(self.var.sqrt(), self.mid()).clamp(0.02, 3.0)
+    }
+
+    /// What a practice option is priced at: dearer than the forecast, as real ones have been.
+    pub fn option_vol(&self) -> f64 {
+        self.vol() * options::RICH
     }
 
     /// Set both shadow makers back to zero and start the comparison again.
@@ -484,8 +664,11 @@ impl Engine {
     pub fn trade(&mut self, t: f64, px: f64, lots: f64) {
         self.advance(t);
         let Some(b) = self.book else { return };
-        self.sec.px = px;
         let mid = b.mid();
+        if (px - b.pa).max(b.pb - px) > (FAR * mid).max(5.0 * (b.pa - b.pb)) {
+            return;
+        }
+        self.sec.px = px;
         if px == mid {
             return;
         }
@@ -590,6 +773,8 @@ impl Engine {
         if self.garch.is_some() && self.hmm.is_some() {
             self.policy(t, mid, alpha);
         }
+        let vol = self.option_vol();
+        self.you.mark(t as f64, mid, vol);
         let h = &mut self.h;
         h.bid.push(self.quotes.bid.unwrap_or(f64::NAN));
         h.ask.push(self.quotes.ask.unwrap_or(f64::NAN));
@@ -782,30 +967,40 @@ impl Engine {
             Metric::Shortfall => self.tail.as_ref().map_or(0.0, |t| t.es),
             Metric::Position => 100.0 * self.mine.q.abs(),
             Metric::MakerPnl => self.mine.net(mid),
-            Metric::YourPnl => self.you.net(mid),
+            Metric::YourPnl => self.account.map_or_else(|| self.you.net(mid), |p| p.unwrap_or(0.0)),
             Metric::Forecast => self.quotes.alpha.abs(),
             Metric::Spread => self.book.map_or(0.0, |b| b.pa - b.pb),
             Metric::Price => mid / 100.0,
         }
     }
 
+    fn past(&self, r: &Rule) -> bool {
+        let v = self.metric(r.metric);
+        if r.above { v > r.level } else { v < r.level }
+    }
+
     /// Fire each rule once when it becomes true. It re-arms after a minute back inside its limit, so a
     /// value hovering at the limit does not fire over and over.
     fn watch(&mut self) {
-        if !self.ready() {
-            return;
-        }
         for i in 0..self.rules.len() {
             let r = self.rules[i];
-            let v = self.metric(r.metric);
-            let hit = r.on && if r.above { v > r.level } else { v < r.level };
-            if hit && self.tripped[i].is_none() {
-                self.alerts += 1;
+            if !self.known(&r) {
+                continue;
+            }
+            let hit = r.on && self.past(&r);
+            if hit && !self.spent(i) {
                 let (a, b, step) = r.metric.unit();
                 let dp = if step >= 1.0 { 0 } else if step >= 0.1 { 1 } else { 2 };
                 let val = |v: f64| format!("{}{a}{}{b}", if v < 0.0 { "−" } else { "" }, crate::fmt::num(v.abs(), dp));
+                let text = format!("{} is {}, {} your {} limit", r.metric.name(), val(self.metric(r.metric)), if r.above { "above" } else { "below" }, val(r.level));
+                if self.waits(&r).is_some() {
+                    if self.arms[i] == Arm::Ready {
+                        self.owed.push((r, text));
+                    }
+                    self.arms[i] = Arm::Owed(self.now + 60);
+                    continue;
+                }
                 let done = match r.act {
-                    Act::Tell => "",
                     Act::StopQuoting => {
                         self.maker.on = false;
                         ". Quoting stopped"
@@ -814,15 +1009,18 @@ impl Engine {
                         self.pause = true;
                         ". Market paused"
                     }
+                    _ => "",
                 };
-                let text = format!("{} is {}, {} your {} limit{done}", r.metric.name(), val(v), if r.above { "above" } else { "below" }, val(r.level));
-                self.note("Alert", text, Some(self.alerts));
+                if r.act.trades() {
+                    self.fired.push(Fired { act: r.act, lots: r.lots, why: text.clone() });
+                }
+                self.note("Alert", text + done, Some(ALERTS.fetch_add(1, Relaxed) + 1));
             }
-            if hit {
-                self.tripped[i] = Some(self.now);
-            } else if self.tripped[i].is_some_and(|t| self.now - t >= 60) {
-                self.tripped[i] = None;
-            }
+            self.arms[i] = match self.arms[i] {
+                _ if hit => Arm::Spent(self.now + 60),
+                a @ (Arm::Spent(t) | Arm::Owed(t)) if self.now < t => a,
+                _ => Arm::Ready,
+            };
         }
     }
 }

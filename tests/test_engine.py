@@ -74,3 +74,25 @@ def test_prints_that_arrive_together_count_as_one_order():
     e.trade(1.2, 100.01, 100)
     assert [side for _, side in e.trades] == [0, 1, 0]
     assert e.sec["buy"] == 5                       # volume still counts every print
+
+
+def test_a_trade_far_from_the_quote_is_left_out():
+    """Block trades agreed elsewhere are reported at prices the market never saw. They must change nothing."""
+    x = sim.session(4000, 44)
+    clean, e = Engine(), Engine()
+    for _ in play(x, clean):
+        pass
+    old, n = None, 0
+    for i in range(x.t.size):
+        b = (x.pb[i] * .01, x.qb[i] * 100, x.pa[i] * .01, x.qa[i] * 100)
+        if old and x.t[i] > 60 + 7 * n:
+            far = old[0] * (.0011, .005, .02, .11)[n % 4]
+            e.trade(x.t[i], old[0] - far if n % 3 == 0 else old[2] + far, 500_000)
+            n += 1
+        if old and x.kind[i] <= 1:
+            e.trade(x.t[i], old[2] if x.kind[i] == 0 else old[0], x.size[i] * 100)
+        e.quote(x.t[i], *b)
+        old = b
+    assert n > 500 and len(e.S["alpha"]) > 3000
+    for k in ("alpha", "level", "ofi"):
+        assert np.array_equal(np.array(e.S[k]), np.array(clean.S[k]), equal_nan=True), k

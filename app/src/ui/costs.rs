@@ -38,14 +38,23 @@ impl Costs {
     }
 }
 
-fn number(ui: &mut Ui, name: &str, v: &mut f64, prefix: &str, dp: usize, speed: f64, range: std::ops::RangeInclusive<f64>) {
+pub fn number(ui: &mut Ui, name: &str, v: &mut f64, prefix: &str, dp: usize, speed: f64, range: std::ops::RangeInclusive<f64>) {
+    labelled(ui, name, |ui| ui.add_sized([110.0, 30.0], field(v, prefix, dp, speed, range)));
+}
+
+/// Like `number`, for one that the app acts on.
+pub fn limit(ui: &mut Ui, name: &str, v: &mut f64, prefix: &str, speed: f64, range: std::ops::RangeInclusive<f64>) {
+    labelled(ui, name, |ui| draft(ui, vec2(110.0, 30.0), name, v, |v| field(v, prefix, 0, speed, range)));
+}
+
+pub fn field<'a>(v: &'a mut f64, prefix: &str, dp: usize, speed: f64, range: std::ops::RangeInclusive<f64>) -> DragValue<'a> {
+    DragValue::new(v).speed(speed).range(range).prefix(prefix).custom_formatter(move |v, _| num(v, dp)).custom_parser(|s| s.replace([',', '$', ' '], "").parse().ok())
+}
+
+fn labelled(ui: &mut Ui, name: &str, add: impl FnOnce(&mut Ui) -> Response) {
     ui.horizontal(|ui| {
         let l = ui.label(name);
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.add_sized([110.0, 30.0], DragValue::new(v).speed(speed).range(range).prefix(prefix).custom_formatter(move |v, _| num(v, dp)).custom_parser(|s| s.replace([',', '$', ' '], "").parse().ok()))
-                .on_hover_text("Drag, or click to type")
-                .labelled_by(l.id);
-        });
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| add(ui).on_hover_text("Drag, or click to type").labelled_by(l.id));
     });
 }
 

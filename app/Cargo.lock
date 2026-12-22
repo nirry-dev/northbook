@@ -1650,6 +1650,7 @@ version = "1.0.0"
 dependencies = [
  "eframe",
  "egui_kittest",
+ "flate2",
  "ibapi",
  "image",
  "serde",

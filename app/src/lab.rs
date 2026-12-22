@@ -1,10 +1,47 @@
 //! The 31 daily ideas, judged live. Returns come from the Python campaign; everything after them
 //! (costs, hedge, Sharpe ratios, gates, overfit risk) is recomputed here so it can be changed.
 //!
+//! The returns are read from this computer. They are not part of the app, because the prices they were worked out from
+//! may not be passed on. Without them the registered results show, and only the pass marks can change.
+//!
 //! Held-back years are only present for ideas that passed research. The others were never exported.
 
 use crate::math::*;
 use serde::Deserialize;
+use std::collections::BTreeMap;
+use std::path::Path;
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Claim {
+    pub claim: String,
+    pub result: String,
+    pub passed: bool,
+    /// Low, mean and high of the 90% range.
+    pub range: Option<[f64; 3]>,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Section {
+    pub title: String,
+    pub data: String,
+    pub rows: Vec<Claim>,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Older {
+    pub sharpe: f64,
+    pub passes: bool,
+}
+
+#[derive(Deserialize, Clone, Debug, Default)]
+pub struct Real {
+    pub sections: Vec<Section>,
+    /// How each daily idea did on prices from before the first study.
+    pub ideas: BTreeMap<String, Older>,
+    pub years: [String; 2],
+    /// What waiting for the forecast did on recorded days.
+    pub waiting: String,
+}
 
 #[derive(Deserialize, Clone, Debug)]
 pub struct Official {
@@ -60,6 +97,9 @@ pub struct ExecFacts {
 }
 #[derive(Deserialize, Clone, Debug)]
 pub struct Lab {
+    /// Tests on real data, from northbook/real.
+    #[serde(skip)]
+    pub real: Real,
     pub ideas: Vec<Idea>,
     pub dates: Vec<String>,
     pub start: usize,
@@ -73,6 +113,9 @@ pub struct Lab {
     pub source: String,
     pub exec: ExecFacts,
     pub kyle_left: f64,
+    /// Every day's returns are there, so costs, hedge and years can change.
+    #[serde(skip)]
+    pub daily: bool,
     #[serde(skip)]
     pub market: Vec<f64>,
     #[serde(skip)]
@@ -209,22 +252,49 @@ pub fn pbo(r: &[&[f64]]) -> f64 {
 }
 
 impl Lab {
-    pub fn load() -> Lab {
+    /// `returns` is the file that `northbook.terminal.export_app` writes.
+    pub fn load(returns: Option<&Path>) -> Lab {
         let mut l: Lab = serde_json::from_slice(include_bytes!("../assets/lab.json")).expect("embedded results");
-        let raw = include_bytes!("../assets/returns.bin");
+        l.real = serde_json::from_slice(include_bytes!("../assets/real.json")).expect("embedded results on real data");
+        if let Some(raw) = returns.and_then(|p| std::fs::read(p).ok()) {
+            l.daily = l.read(&raw);
+        }
+        l
+    }
+
+    /// What the study found, in one line.
+    pub fn finding(&self) -> String {
+        let words = |n: usize| match n {
+            0 => "None".to_string(),
+            1 => "One".into(),
+            n => n.to_string(),
+        };
+        let count = |f: fn(&Idea) -> bool| self.ideas.iter().filter(|i| f(i)).count();
+        let (passed, kept) = (count(|i| i.official.vault.is_some()), count(|i| i.official.verdict == "accepted"));
+        let rest = if passed > 0 { format!(" {} survived the held-back years.", words(kept)) } else { String::new() };
+        format!("{} of {} ideas passed research.{rest}", words(passed), self.ideas.len())
+    }
+
+    /// Take in every day's returns. False if they don't belong to these results.
+    fn read(&mut self, raw: &[u8]) -> bool {
+        let days = self.dates.len() + self.ideas.iter().map(|i| 2 * i.days).sum::<usize>();
+        if raw.len() != 8 * days + self.split - self.start {
+            return false;
+        }
         let mut at = 0;
         let mut take = |n: usize| -> Vec<f64> {
             let v = raw[at..at + 8 * n].chunks_exact(8).map(|c| f64::from_le_bytes(c.try_into().unwrap())).collect();
             at += 8 * n;
             v
         };
-        l.market = take(l.dates.len());
-        for i in &mut l.ideas {
+        self.market = take(self.dates.len());
+        for i in &mut self.ideas {
             i.gross = take(i.days);
             i.cost = take(i.days);
         }
-        l.regime = raw[at..].to_vec();
-        l
+        self.regime = raw[at..].to_vec();
+        let j = self.official();
+        self.ideas.iter().enumerate().all(|(i, d)| (sharpe(&self.net(i, j.costs, j.hedge, j.carry)[j.from..j.to]) * YEAR.sqrt() - d.official.sharpe).abs() < 1e-3)
     }
 
     pub fn official(&self) -> Judge {
@@ -271,37 +341,46 @@ impl Lab {
 
     pub fn judge(&self, j: &Judge) -> Verdict {
         let (a, b) = (j.from, j.to);
-        let nets: Vec<Vec<f64>> = (0..self.ideas.len()).map(|i| self.net(i, j.costs, j.hedge, j.carry)).collect();
+        let nets: Vec<Vec<f64>> = (0..self.ideas.len()).filter(|_| self.daily).map(|i| self.net(i, j.costs, j.hedge, j.carry)).collect();
         let bar = sorted(&self.bar);
-        let mut rows: Vec<Row> = nets
+        let measure = |(i, d): (usize, &Idea)| {
+            let Some(n) = nets.get(i) else {
+                let o = &d.official;
+                return (o.sharpe, o.double_cost, o.regimes, o.cost_year);
+            };
+            let double = sharpe(&self.net(i, 2.0 * j.costs, j.hedge, j.carry)[a..b]) * YEAR.sqrt();
+            let regimes = (0..3u8)
+                .filter(|s| {
+                    let v: Vec<f64> = (a..b).filter(|t| self.regime[t - self.start] == *s).map(|t| n[t]).collect();
+                    v.len() > 60 && sharpe(&v) > 0.0
+                })
+                .count();
+            (sharpe(&n[a..b]) * YEAR.sqrt(), double, regimes, j.costs * mean(&d.cost[a..b]) * YEAR)
+        };
+        let mut rows: Vec<Row> = self
+            .ideas
             .iter()
             .enumerate()
-            .map(|(i, n)| {
-                let r = &n[a..b];
-                let sr = sharpe(r) * YEAR.sqrt();
-                let double = sharpe(&self.net(i, 2.0 * j.costs, j.hedge, j.carry)[a..b]) * YEAR.sqrt();
-                let regimes = (0..3u8)
-                    .filter(|s| {
-                        let v: Vec<f64> = (a..b).filter(|t| self.regime[t - self.start] == *s).map(|t| n[t]).collect();
-                        v.len() > 60 && sharpe(&v) > 0.0
-                    })
-                    .count();
-                let luck = bar.iter().filter(|v| **v < sr).count() as f64 / bar.len() as f64;
-                let cost_year = j.costs * mean(&self.ideas[i].cost[a..b]) * YEAR;
-                Row { sharpe: sr, luck, double, regimes, cost_year, ok: [luck >= j.luck, double > 0.0, regimes >= j.regimes, true], pass: false }
+            .map(measure)
+            .map(|(sharpe, double, regimes, cost_year)| {
+                let luck = bar.iter().filter(|v| **v < sharpe).count() as f64 / bar.len() as f64;
+                Row { sharpe, luck, double, regimes, cost_year, ok: [luck >= j.luck, double > 0.0, regimes >= j.regimes, true], pass: false }
             })
             .collect();
         let pool: Vec<&[f64]> = nets.iter().zip(&rows).filter(|(_, r)| !j.winners_only || r.sharpe > 0.0).map(|(n, _)| &n[a..b]).collect();
-        let p = pbo(&pool);
+        let (p, of) = if self.daily { (pbo(&pool), pool.len()) } else { (self.pbo, rows.len()) };
         for r in &mut rows {
             r.ok[3] = !(p > j.pbo);
             r.pass = r.ok.iter().all(|v| *v);
         }
-        Verdict { rows, pbo: p, pbo_of: pool.len(), bar: quantile(&bar, j.luck) }
+        Verdict { rows, pbo: p, pbo_of: of, bar: quantile(&bar, j.luck) }
     }
 
     /// Running total of returns at 10% volatility from `from`, sampled weekly: (day index, total).
     pub fn curve(&self, i: usize, j: &Judge) -> Vec<(usize, f64)> {
+        if !self.daily {
+            return vec![];
+        }
         let n = self.net(i, j.costs, j.hedge, j.carry);
         let s = (var(&n[self.start..self.split]) * YEAR).sqrt().max(1e-9) / 0.10;
         let mut c = 0.0;

@@ -143,7 +143,7 @@ pub fn primary(ui: &mut Ui, text: &str) -> Response {
     .inner
 }
 
-/// A row of mutually exclusive choices. Returns true when the choice changed.
+/// A row of mutually exclusive choices. True when one was clicked, even the one that is on.
 pub fn choose<T: PartialEq + Copy>(ui: &mut Ui, now: &mut T, items: &[(T, &str)]) -> bool {
     let mut hit = false;
     ui.horizontal(|ui| {
@@ -153,7 +153,7 @@ pub fn choose<T: PartialEq + Copy>(ui: &mut Ui, now: &mut T, items: &[(T, &str)]
             let on = *now == *v;
             let text = RichText::new(*name).color(if on { DARK } else { INK });
             let r = ui.add(Button::selectable(on, text).frame_when_inactive(true));
-            if r.clicked() && !on {
+            if r.clicked() {
                 *now = *v;
                 hit = true;
             }
@@ -182,6 +182,21 @@ pub fn knob(ui: &mut Ui, name: &str, value: String, hint: &str, slider: Slider<'
 /// A row of a given height, for text that needs no room to be clicked.
 pub fn line<R>(ui: &mut Ui, h: f32, f: impl FnOnce(&mut Ui) -> R) -> InnerResponse<R> {
     ui.allocate_ui_with_layout(vec2(ui.available_width(), h), Layout::left_to_right(Align::Center), f)
+}
+
+/// A number something acts on, so it changes only once the user is done with it: on Enter, on leaving the field or on
+/// letting go of the mouse. Half a number typed, or one passed on the way while dragging, does nothing.
+pub fn draft(ui: &mut Ui, size: Vec2, name: &str, v: &mut f64, field: impl FnOnce(&mut f64) -> DragValue<'_>) -> Response {
+    let id = ui.scope_id().with(name);
+    let mut n = ui.data(|d| d.get_temp(id)).unwrap_or(*v);
+    let r = ui.add_sized(size, field(&mut n).update_while_editing(false));
+    if r.dragged() {
+        ui.data_mut(|d| d.insert_temp(id, n));
+    } else {
+        ui.data_mut(|d| d.remove::<f64>(id));
+        *v = n;
+    }
+    r
 }
 
 /// Two columns of text: a dim name and a value on the right.

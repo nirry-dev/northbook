@@ -61,7 +61,9 @@ class Guard:
             no("quantity must be a whole number of shares")
         if not (limit and np.isfinite(limit) and limit > 0):
             no("only limit orders are supported")
-        if qty * limit > self.max_notional:
+        # Getting out of a position has no cap.
+        out = position >= qty if side == "SELL" else -position >= qty
+        if qty * limit > self.max_notional and not out:
             no(f"US${qty * limit:,.0f} is over the US${self.max_notional:,.0f} per-order cap")
         if self.profile in NO_SHORTING and side == "SELL" and qty > position:
             no(f"a {self.profile} account cannot sell short")

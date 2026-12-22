@@ -40,6 +40,16 @@ pub fn pct(v: f64, dp: usize) -> String {
     format!("{}%", num(100.0 * v, dp))
 }
 
+/// "2026-12-18" or "20261218" as "18 Dec 2026".
+pub fn date(s: &str) -> String {
+    let d: String = s.chars().filter(char::is_ascii_digit).collect();
+    let part = |a: usize, b: usize| d.get(a..b).and_then(|v| v.parse::<usize>().ok());
+    match (part(0, 4), part(4, 6), part(6, 8)) {
+        (Some(y), Some(m @ 1..=12), Some(day)) => format!("{day} {} {y}", ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][m - 1]),
+        _ => s.into(),
+    }
+}
+
 /// Seconds since midnight as a clock time.
 pub fn clock(t: f64) -> String {
     let s = t as i64;
