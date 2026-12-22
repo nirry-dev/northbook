@@ -417,6 +417,19 @@ fn a_close_needs_the_account_and_a_loss_stop_lets_it_finish() {
         let again = o.list[1].key.clone();
         assert_eq!((state(&mut o, &again).0, o.list[1].qty, sent(&rx)), (State::Pricing, 2.0, vec![Cmd::Price(again)]));
     }
+    // Or while the broker thread looks it up to send it.
+    let (mut o, rx) = paper(Route::Send, None);
+    o.held.insert("SPY".into(), own("SPY", 100.0, 20.0));
+    o.close("SPY", "test", Price::Ibkr, 20.0, 20.01);
+    let k = o.list[0].key.clone();
+    assert_eq!((state(&mut o, &k).0, sent(&rx).len(), o.sent_today()), (State::Sending, 1, 1));
+    o.link(false);
+    let why = o.refuse(&o.list[0]).unwrap();
+    o.decline(&k, why);
+    assert_eq!((state(&mut o, &k).0, o.sent_today(), o.closing()), (State::Cancelled, 0, vec!["SPY"]));
+    list(&mut o, &[("SPY", 100.0)]);
+    o.carry_on("SPY", Price::Ibkr, 19.0, 19.01);
+    assert_eq!((o.list[1].limit, sent(&rx).len(), o.alarm.as_deref()), (18.99, 1, None));
     // The daily loss limit cancels the buy but leaves the sale alone.
     let (mut o, rx) = paper(Route::Send, None);
     o.held.insert("SPY".into(), own("SPY", 100.0, 20.0));
@@ -1856,13 +1869,16 @@ fn random_trouble_ends_in_agreement() {
         assert_eq!(net, o.held.iter().map(|(k, h)| (k.clone(), h.n)).collect(), "every fill is on record: {did:#?}");
         !o.held.is_empty()
     };
-    // After all that an alert still gets out of everything.
+    // After all that an alert still gets out of everything, even when the day's loss has just ended all other trading.
     g.steer("fills on");
     until(&w, "prices", |w| w.link == Link::Live && w.silence().is_none());
     feed::take(&w).orders.choose(Route::Send);
-    let k = fire(&w, Act::Close, 1.0);
+    feed::take(&w).orders.alarm = None;
+    fire(&w, Act::Close, 1.0);
     until(&w, "flat", |w| w.orders.held.is_empty() && w.orders.closing().is_empty());
-    assert!(theirs().is_empty() && any == (note(&w, &k).0 == State::Filled));
+    let o = &feed::take(&w).orders;
+    let last = o.list.last().unwrap();
+    assert_eq!((theirs(), last.state == State::Filled, o.alarm.as_deref().filter(|a| a.contains("SPY"))), (vec![], any, None), "{last:#?}");
 }
 
 #[test]

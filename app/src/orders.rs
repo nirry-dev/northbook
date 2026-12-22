@@ -683,7 +683,7 @@ impl Orders {
             return false;
         }
         if let Some(why) = self.refuse(&o) {
-            self.decline(&o, &why);
+            self.decline(key, why);
             return false;
         }
         let o = self.find(key).unwrap();
@@ -781,15 +781,18 @@ impl Orders {
         let Some(o) = self.find(k).cloned() else { return };
         let route = self.route_of(&o);
         if let Some(why) = self.refuse(&o) {
-            self.decline(&o, &why);
+            self.decline(k, why);
         } else if route > Route::Ask {
             self.release(k, route == Route::Hold);
         }
     }
 
-    /// Turn an order down, for good or until IBKR has listed the positions.
-    fn decline(&mut self, o: &Order, why: &str) {
-        if o.closing && self.listing() { self.later(&o.key, why) } else { self.set(&o.key, State::Refused, why) }
+    /// Turn an order down for good. What was closing a position is offered again if IBKR is only listing the positions anew.
+    pub fn decline(&mut self, key: &str, why: impl Into<String>) {
+        let again = self.listing();
+        let Some(o) = self.find(key) else { return };
+        o.sent = 0;
+        if o.closing && again { self.later(key, &why.into()) } else { self.set(key, State::Refused, why) }
     }
 
     /// The user picks another route. Positions on their way out follow it from their next sale on.

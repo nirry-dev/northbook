@@ -511,9 +511,8 @@ fn place(l: &mut Link, world: &Mutex<World>, key: &str, hold: bool) {
     let Some(q) = take(world).orders.find(key).filter(|q| waits(q) && q.id.is_none()).cloned() else { return };
     if let Err(e) = send(l, world, &q, hold) {
         let o = &mut take(world).orders;
-        if let Some(q) = o.find(key).filter(waits) {
-            q.sent = 0;
-            if e == SLOW { o.later(key, SLOW) } else { o.set(key, State::Refused, e) }
+        if o.find(key).filter(waits).is_some() {
+            if e == SLOW { o.later(key, SLOW) } else { o.decline(key, e) }
         }
     }
 }
