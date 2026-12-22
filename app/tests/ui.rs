@@ -1,0 +1,416 @@
+//! Every control, used the way a person would and checked for its effect.
+
+mod common;
+use common::*;
+use eframe::egui::{Key, Modifiers, vec2};
+use egui_kittest::kittest::Queryable;
+use northbook::engine::{Act, Maker, Metric, Rule};
+use northbook::feed::{Link, Source};
+use northbook::rules::Fx;
+use northbook::ui::{Settings, Tab};
+
+const SIZE: [f32; 2] = [1440.0, 900.0];
+
+fn click(h: &mut H, label: &str) {
+    h.get_by_label(label).click();
+    h.run_steps(3);
+}
+fn nudge(h: &mut H, label: &str, key: Key, n: usize) {
+    h.get_by_label(label).focus();
+    h.run(); // egui locks the arrow keys to a slider one frame after it gets focus
+    for _ in 0..n {
+        h.key_press(key);
+        h.run_steps(1);
+    }
+    h.run_steps(2);
+}
+macro_rules! w {
+    ($h:expr) => {
+        $h.state().world.lock().unwrap()
+    };
+}
+
+#[test]
+fn tabs_by_click_and_key() {
+    let mut h = open(SIZE, 1);
+    for (t, name) in [(Tab::Ideas, "Ideas"), (Tab::Execution, "Execution"), (Tab::Costs, "Costs"), (Tab::Alerts, "Alerts"), (Tab::Desk, "Desk")] {
+        click(&mut h, name);
+        assert_eq!(h.state().tab, t);
+    }
+    h.key_press_modifiers(Modifiers::CTRL, Key::Num4);
+    h.run_steps(2);
+    assert_eq!(h.state().tab, Tab::Costs);
+}
+
+#[test]
+fn playback() {
+    let mut h = open(SIZE, 1);
+    assert!(w!(h).play);
+    click(&mut h, "Pause");
+    assert!(!w!(h).play);
+    h.key_press(Key::Space);
+    h.run_steps(2);
+    assert!(w!(h).play);
+    click(&mut h, "300×");
+    assert_eq!(w!(h).speed, 300.0);
+    let seed = w!(h).seed;
+    click(&mut h, "New day");
+    assert_ne!(w!(h).seed, seed);
+    assert!(!w!(h).eng.ready());
+    h.get_by_label("Running the first half hour");
+    w!(h).warm_up();
+    assert_eq!(w!(h).speed, 300.0);
+}
+
+#[test]
+fn speed_is_honoured() {
+    let h = open(SIZE, 1);
+    let mut w = h.state().world.lock().unwrap();
+    for speed in [1.0, 10.0, 60.0, 300.0] {
+        w.speed = speed;
+        let t = w.eng.now;
+        for _ in 0..200 {
+            w.tick(0.02, std::time::Duration::from_secs(1));
+        }
+        let ran = (w.eng.now - t) as f64;
+        assert!((ran - 4.0 * speed).abs() <= 2.0 + 0.01 * speed, "{speed}: {ran}");
+    }
+}
+
+#[test]
+fn a_shock_drains_the_book_and_drops_the_price() {
+    let mut h = open(SIZE, 3);
+    run(&mut h, 60.0);
+    let before = w!(h).eng.mid();
+    click(&mut h, "Shock the market");
+    run(&mut h, 120.0);
+    assert!(w!(h).shocked());
+    assert!(w!(h).eng.mid() < before - 10.0);
+    run(&mut h, 200.0);
+    assert!(!w!(h).shocked());
+}
+
+#[test]
+fn practice_orders_move_the_account_and_the_market() {
+    let mut h = open(SIZE, 3);
+    click(&mut h, "10,000");
+    let ask = w!(h).eng.book.unwrap().pa;
+    let label = format!("Buy {:.2}", ask / 100.0);
+    click(&mut h, &label);
+    run(&mut h, 2.0);
+    {
+        let w = w!(h);
+        assert_eq!(w.eng.you.q, 100.0);
+        let o = w.last_order.unwrap();
+        assert!(o.px > ask, "a 10,000-share order should walk the book: {} vs {ask}", o.px);
+        assert!(o.cost > 0.0);
+        let net = w.eng.you.net(w.eng.mid());
+        assert!((net - (100.0 * (w.eng.mid() - o.px) - w.eng.you.fees)).abs() < 1e-6);
+    }
+    click(&mut h, "Close your position");
+    run(&mut h, 2.0);
+    assert_eq!(w!(h).eng.you.q, 0.0);
+    click(&mut h, "500");
+    h.key_press(Key::S);
+    h.run_steps(2);
+    run(&mut h, 2.0);
+    assert_eq!(w!(h).eng.you.q, -5.0);
+}
+
+#[test]
+fn orders_fill_while_paused() {
+    let mut h = open(SIZE, 3);
+    w!(h).play = false;
+    h.run_steps(2);
+    h.key_press(Key::B);
+    h.run_steps(2);
+    let t = w!(h).eng.now;
+    w!(h).tick(0.02, std::time::Duration::from_millis(9));
+    assert_eq!(w!(h).eng.you.q, 5.0);
+    let (now, play) = { let w = w!(h); (w.eng.now, w.play) };
+    assert!(now - t <= 1 && !play);
+}
+
+#[test]
+fn maker_controls_change_what_it_does() {
+    let mut h = open(SIZE, 5);
+    run(&mut h, 300.0);
+    {
+        let w = w!(h);
+        assert_eq!(w.eng.mine.net(w.eng.mid()), w.eng.base.net(w.eng.mid()), "same settings, same result");
+        assert!(!w.eng.mine.fills.is_empty());
+    }
+    nudge(&mut h, "Order size", Key::ArrowRight, 3);
+    assert_eq!(w!(h).eng.maker.lots, 6.0);
+    nudge(&mut h, "Loss budget", Key::ArrowRight, 2);
+    assert_eq!(w!(h).eng.maker.budget, 500.0);
+    nudge(&mut h, "Caution about its position", Key::ArrowRight, 3);
+    assert!(w!(h).eng.maker.gamma > 0.01);
+    click(&mut h, "Lean on the price forecast");
+    click(&mut h, "Stand down in stress");
+    let m = w!(h).eng.maker;
+    assert!(!m.forecast && !m.gate);
+    run(&mut h, 300.0);
+    {
+        let w = w!(h);
+        assert_ne!(w.eng.mine.net(w.eng.mid()), w.eng.base.net(w.eng.mid()));
+    }
+    click(&mut h, "Reset");
+    assert_eq!(w!(h).eng.maker, Maker::default());
+    click(&mut h, "Start over");
+    let w = w!(h);
+    assert_eq!((w.eng.mine.fills.len(), w.eng.edge.n), (0, 0));
+}
+
+#[test]
+fn stop_quoting_stops_new_fills() {
+    let mut h = open(SIZE, 5);
+    run(&mut h, 300.0);
+    click(&mut h, "Stop quoting");
+    assert!(!w!(h).eng.maker.on);
+    run(&mut h, 3.0);
+    let n = w!(h).eng.mine.fills.len();
+    run(&mut h, 300.0);
+    assert_eq!(w!(h).eng.mine.fills.len(), n);
+    assert!(w!(h).eng.base.fills.len() > n, "the default maker keeps going");
+    let q = w!(h).eng.mine.q;
+    if q != 0.0 {
+        click(&mut h, "Close position");
+        assert_eq!(w!(h).eng.mine.q, 0.0);
+    }
+    click(&mut h, "Start quoting");
+    assert!(w!(h).eng.maker.on);
+}
+
+#[test]
+fn every_model_opens_and_closes() {
+    let mut h = open(SIZE, 5);
+    run(&mut h, 400.0);
+    for (i, m) in northbook::ui::tiles::MODELS.iter().enumerate() {
+        h.get_by(|n| n.label().is_some_and(|l| l.starts_with(&format!("{}: ", m.name)))).click();
+        h.run_steps(3);
+        assert_eq!(h.state().desk.pick, Some(i));
+        // Hover across the large chart so every readout is drawn.
+        for x in [100.0, 400.0, 700.0, 1000.0] {
+            for y in [260.0, 400.0, 560.0] {
+                h.hover_at(eframe::egui::pos2(x, y));
+                h.run_steps(1);
+            }
+        }
+        if i % 2 == 0 {
+            click(&mut h, "Back to the market");
+        } else {
+            h.key_press(Key::Escape);
+            h.run_steps(2);
+        }
+        assert_eq!(h.state().desk.pick, None);
+    }
+    for t in ["5 min", "30 min", "1 h"] {
+        click(&mut h, t);
+    }
+    assert_eq!(h.state().desk.window, 3600);
+    for l in ["Price", "Your maker's quotes", "Maker, default settings"] {
+        click(&mut h, l);
+    }
+}
+
+#[test]
+fn ideas_react_to_the_rules() {
+    let mut h = open(SIZE, 1);
+    tab(&mut h, Tab::Ideas);
+    h.get_by_label("One of 31 ideas passed research. None survived the held-back years.");
+    assert_eq!(h.state().ideas.tried, 0);
+    nudge(&mut h, "Must beat luck by", Key::ArrowLeft, 45);
+    let l = h.state().ideas.judge.luck;
+    assert!((l - 0.5).abs() < 0.011, "{l}");
+    assert!(h.state().ideas.tried > 0);
+    h.get_by(|n| [n.label(), n.value()].into_iter().flatten().any(|l| l.ends_with("of 31 ideas pass your rules.")));
+    nudge(&mut h, "Trading costs", Key::ArrowRight, 40);
+    assert!((h.state().ideas.judge.costs - 3.0).abs() < 1e-9);
+    click(&mut h, "Reset");
+    nudge(&mut h, "Must beat luck by", Key::ArrowLeft, 7);
+    nudge(&mut h, "Must beat luck by", Key::ArrowRight, 7);
+    nudge(&mut h, "Trading costs", Key::ArrowRight, 7);
+    nudge(&mut h, "Trading costs", Key::ArrowLeft, 7);
+    h.get_by_label("One of 31 ideas passed research. None survived the held-back years.");
+    let l = h.state().lab.clone();
+    assert!(h.state().ideas.judge == l.official());
+    click(&mut h, "Measure it among winners only");
+    h.get_by_label("No idea passes your rules.");
+    click(&mut h, "None");
+    click(&mut h, "Fixed");
+    nudge(&mut h, "Yearly cost of that hedge", Key::ArrowRight, 5);
+    nudge(&mut h, "Research starts", Key::ArrowRight, 5);
+    nudge(&mut h, "Research ends", Key::ArrowLeft, 5);
+    assert!(h.state().ideas.judge.from == l.start + 105 && h.state().ideas.judge.to < l.split);
+    nudge(&mut h, "Research ends", Key::ArrowRight, 9);
+    assert_eq!(h.state().ideas.judge.to, l.split, "research can never reach into the held-back years");
+    click(&mut h, "Sort by Idea");
+    h.get_by(|n| n.label().is_some_and(|l| l.starts_with("1-day sector") || l.starts_with("Sectors that lagged over 1 day "))).click();
+    h.run_steps(2);
+    assert_eq!(l.ideas[h.state().ideas.sel].id, "R1");
+}
+
+#[test]
+fn execution_reacts_and_remembers() {
+    let mut h = open(SIZE, 1);
+    tab(&mut h, Tab::Execution);
+    settle(&mut h);
+    assert_eq!(h.state().exec.past.len(), 1);
+    let first = h.state().exec.plan;
+    click(&mut h, "Liquidity shock at minute 5 of the sale");
+    settle(&mut h);
+    nudge(&mut h, "Urgency of your plan", Key::ArrowRight, 20);
+    settle(&mut h);
+    let e = &h.state().exec;
+    let last = e.past.last().unwrap();
+    assert!(last.0 == e.plan && last.0.shock && last.0.urgency > 3.9);
+    assert!(last.1[2].mean < last.1[1].mean, "selling sooner beats even slices when a shock is coming");
+    click(&mut h, &format!("Go back to {} shares, {} min, urgency 2.0", "60,000", 20));
+    assert!(h.state().exec.plan == first);
+    settle(&mut h);
+}
+
+#[test]
+fn costs_and_order_checks() {
+    let mut h = open(SIZE, 1);
+    tab(&mut h, Tab::Costs);
+    h.get_by_label("Buying and selling $10,000 worth costs $5.57, or 0.056%.");
+    click(&mut h, "Already hold US dollars");
+    assert_eq!(h.state().costs.fx, Fx::Held);
+    h.get_by_label("Buying and selling $10,000 worth costs $1.57, or 0.016%.");
+    click(&mut h, "Include selling it again");
+    click(&mut h, "Fixed");
+    h.get_by_label("Buying $10,000 worth costs $1.00, or 0.010%.");
+    h.get_by_label("This order would pass every check.");
+    h.state_mut().costs.order.venue = 5;
+    h.run_steps(2);
+    h.get_by_label("One check would stop this order.");
+    h.get_by(|n| n.value().is_some_and(|l| l.contains("does not accept API orders")) || n.label().is_some_and(|l| l.contains("does not accept API orders")));
+    h.state_mut().costs.order.venue = 2;
+    click(&mut h, "Sell");
+    click(&mut h, "Live");
+    h.state_mut().costs.order.profile = 2;
+    h.run_steps(2);
+    h.get_by_label("Several checks would stop this order.");
+}
+
+#[test]
+fn alerts_fire_once_and_act() {
+    let mut h = open(SIZE, 3);
+    tab(&mut h, Tab::Alerts);
+    w!(h).eng.set_rules(vec![]);
+    h.run_steps(2);
+    h.get_by_label("No alerts are on.");
+    click(&mut h, "Add an alert");
+    assert_eq!(w!(h).eng.rules.len(), 1);
+    let px = w!(h).eng.mid() / 100.0;
+    w!(h).eng.set_rules(vec![
+        Rule { on: true, metric: Metric::Price, above: false, level: px - 0.15, act: Act::Pause },
+        Rule { on: true, metric: Metric::Price, above: false, level: px - 0.10, act: Act::StopQuoting },
+        Rule { on: false, metric: Metric::Price, above: true, level: 0.0, act: Act::StopQuoting },
+    ]);
+    w!(h).shock();
+    run(&mut h, 200.0);
+    {
+        let w = w!(h);
+        assert!(!w.play && !w.eng.maker.on);
+        assert_eq!(w.eng.log.iter().filter(|n| n.alert.is_some()).count(), 2);
+    }
+    click(&mut h, "Resume the market");
+    assert!(w!(h).play);
+    click(&mut h, "Alerts only");
+    assert!(h.state().alerts.only);
+    h.get_all_by_label("Remove").next().unwrap().click();
+    h.run_steps(3);
+    assert_eq!(w!(h).eng.rules.len(), 2);
+}
+
+#[test]
+fn connecting_without_ibkr_explains_itself() {
+    let mut h = open(SIZE, 1);
+    click(&mut h, "Connect IBKR");
+    click(&mut h, "TWS, paper");
+    // Port 9 stands in for "nothing is running".
+    northbook::feed::connect(h.state().world.clone(), 9, "SPY".into(), || ());
+    let t = std::time::Instant::now();
+    while !matches!(w!(h).link, Link::Failed(_)) && t.elapsed().as_secs() < 8 {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    h.run_steps(2);
+    h.get_by(|n| [n.label(), n.value()].into_iter().flatten().any(|l| l.contains("Nothing is listening on port 9")));
+    assert_eq!(w!(h).src, Source::Sim);
+    click(&mut h, "Close");
+    assert!(!h.state().desk.connect);
+    run(&mut h, 5.0);
+}
+
+#[test]
+fn a_whole_day_ends_cleanly() {
+    let mut h = open([1180.0, 760.0], 9);
+    run(&mut h, 30000.0);
+    let w = h.state().world.clone();
+    let (over, now) = { let w = w.lock().unwrap(); (w.over, w.eng.now) };
+    assert!(over && now > 23000);
+    h.get_by_label("Simulated market, closed");
+    for t in [Tab::Ideas, Tab::Execution, Tab::Costs, Tab::Alerts, Tab::Desk] {
+        tab(&mut h, t);
+    }
+    click(&mut h, "New day");
+    assert!(!w.lock().unwrap().over);
+}
+
+#[test]
+fn settings_survive_and_bad_ones_are_repaired() {
+    let dir = std::env::temp_dir().join(format!("northbook-test-{}", std::process::id()));
+    let path = dir.join("settings.json");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(&path, r#"{"maker":{"on":false,"gamma":9.0,"lots":55.0,"budget":-1.0,"forecast":false,"gate":true},"speed":7.0,"port":4001}"#).unwrap();
+    let s = Settings::load(Some(&path));
+    assert_eq!((s.maker.gamma, s.maker.lots, s.maker.budget, s.speed, s.port), (0.1, 10.0, 50.0, 10.0, 4002));
+    std::fs::write(&path, "not json").unwrap();
+    assert!(Settings::load(Some(&path)) == Settings::default());
+    std::fs::remove_file(&path).unwrap();
+    let mut h = egui_kittest::Harness::builder().with_size(vec2(1440.0, 900.0)).wgpu().build_eframe({
+        let p = path.clone();
+        move |c| northbook::ui::App::new(&c.egui_ctx, Some(p), 1, false)
+    });
+    h.state().world.lock().unwrap().warm_up();
+    h.run_steps(2);
+    click(&mut h, "60×");
+    std::thread::sleep(std::time::Duration::from_millis(1050));
+    h.run_steps(2);
+    assert_eq!(Settings::load(Some(&path)).speed, 60.0);
+    drop(h);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn frames_are_quick() {
+    let mut h = open(SIZE, 5);
+    run(&mut h, 3600.0);
+    h.state_mut().desk.window = 3600;
+    let time = |h: &mut H| {
+        h.run_steps(3);
+        let t = std::time::Instant::now();
+        h.run_steps(20);
+        t.elapsed().as_secs_f64() * 50.0
+    };
+    let desk = time(&mut h);
+    let l = h.state().lab.clone();
+    let t = std::time::Instant::now();
+    for k in 0..10 {
+        l.judge(&northbook::lab::Judge { costs: 0.1 * k as f64, ..l.official() });
+    }
+    let judge = t.elapsed().as_secs_f64() * 100.0;
+    let mut worst = 0.0f64;
+    let world = h.state().world.clone();
+    let mut w = world.lock().unwrap();
+    for _ in 0..600 {
+        let t = std::time::Instant::now();
+        w.run_for(1.0);
+        worst = worst.max(t.elapsed().as_secs_f64() * 1e3);
+    }
+    println!("desk frame {desk:.1} ms, re-judging 31 ideas {judge:.1} ms, slowest engine second {worst:.1} ms");
+    assert!(desk < 40.0 && judge < 120.0 && worst < 60.0);
+}

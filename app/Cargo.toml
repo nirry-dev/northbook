@@ -1,0 +1,33 @@
+[package]
+name = "northbook"
+version = "1.0.0"
+edition = "2024"
+description = "Northbook: a quant research desk"
+publish = false
+
+[dependencies]
+eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "default_fonts", "wgpu"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+time = { version = "0.3", features = ["local-offset"] }
+ibapi = { version = "6.2.0", default-features = false, features = ["sync"] }
+
+[build-dependencies]
+winresource = "0.1"
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
+egui_kittest = { version = "0.38.1", features = ["wgpu", "eframe"] }
+
+[profile.dev]
+opt-level = 2
+debug = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+debug = false
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true

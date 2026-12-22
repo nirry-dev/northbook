@@ -1,0 +1,29 @@
+# Installs Northbook for the current user: the program, a Start menu shortcut and an entry in
+# Settings > Apps. No administrator rights, nothing starts with Windows.
+$ErrorActionPreference = 'Stop'
+$from = Join-Path $PSScriptRoot 'target\release\northbook.exe'
+$to = Join-Path $env:LOCALAPPDATA 'Programs\Northbook'
+if (-not (Test-Path $from)) { throw "Build it first: cargo build --release" }
+if (Get-Process northbook -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq (Join-Path $to 'northbook.exe') }) {
+    throw 'Northbook is open. Close it, then install again.'
+}
+New-Item -ItemType Directory -Force $to | Out-Null
+Copy-Item $from (Join-Path $to 'northbook.exe') -Force
+Copy-Item (Join-Path $PSScriptRoot 'uninstall.ps1') $to -Force
+$exe = Join-Path $to 'northbook.exe'
+
+$link = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath('Programs')) 'Northbook.lnk'))
+$link.TargetPath = $exe
+$link.WorkingDirectory = $to
+$link.Description = 'Quant research desk'
+$link.Save()
+
+$key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Northbook'
+New-Item -Path $key -Force | Out-Null
+$remove = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$to\uninstall.ps1`""
+@{ DisplayName = 'Northbook'; DisplayVersion = '1.0.0'; Publisher = 'Northbook'; DisplayIcon = $exe; InstallLocation = $to; UninstallString = $remove }.GetEnumerator() |
+    ForEach-Object { New-ItemProperty -Path $key -Name $_.Key -Value $_.Value -Force | Out-Null }
+New-ItemProperty -Path $key -Name EstimatedSize -Value ([int]((Get-Item $exe).Length / 1KB)) -PropertyType DWord -Force | Out-Null
+New-ItemProperty -Path $key -Name NoModify -Value 1 -PropertyType DWord -Force | Out-Null
+New-ItemProperty -Path $key -Name NoRepair -Value 1 -PropertyType DWord -Force | Out-Null
+Write-Output "Installed $exe"

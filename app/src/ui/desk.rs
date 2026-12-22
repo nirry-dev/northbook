@@ -1,0 +1,417 @@
+//! The live desk: one large chart, the ten models under it, and the two things you control beside it.
+
+use super::plot::*;
+use super::theme::*;
+use super::tiles;
+use crate::engine::{Engine, Maker, PARENT};
+use crate::feed::{Link, Source, WARM, World};
+use crate::fmt::*;
+use eframe::egui::{self, *};
+
+pub struct Desk {
+    /// The open model, or none for the market chart.
+    pub pick: Option<usize>,
+    pub window: usize,
+    pub lots: f64,
+    pub connect: bool,
+}
+
+impl Default for Desk {
+    fn default() -> Self {
+        Desk { pick: None, window: 900, lots: 5.0, connect: false }
+    }
+}
+
+pub fn time_ticks(clock0: f64, a: f64, b: f64, n: f64) -> Vec<f64> {
+    let s = [5.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0, 900.0, 1800.0, 3600.0, 7200.0].into_iter().find(|s| (b - a) / s <= n && (*s >= 60.0 || b - a < 180.0)).unwrap_or(14400.0);
+    let mut v = ((a + clock0) / s).ceil() * s;
+    let mut out = vec![];
+    while v <= b + clock0 {
+        out.push(v - clock0);
+        v += s;
+    }
+    out
+}
+
+pub fn time_label(clock0: f64, a: f64, b: f64) -> impl Fn(f64) -> String {
+    let fine = b - a < 180.0;
+    move |v| if fine { clock(v + clock0) } else { hour(v + clock0) }
+}
+
+pub fn show(ui: &mut Ui, w: &mut World, d: &mut Desk, port: &mut u16) {
+    rail(ui, "desk-rail", |ui| {
+        maker(ui, w);
+        rule(ui);
+        practice(ui, w, d);
+    });
+    CentralPanel::no_frame().show(ui, |ui| {
+        wide(ui, |ui| {
+            transport(ui, w, d);
+            ui.add_space(6.0);
+            if !w.eng.ready() {
+                return warming(ui, w);
+            }
+            let tiles_h = 256.0;
+            let main_h = (ui.available_height() - tiles_h - 22.0).max(240.0);
+            ui.allocate_ui_with_layout(vec2(ui.available_width(), main_h), Layout::top_down(Align::Min), |ui| {
+                ui.set_min_height(main_h);
+                match d.pick {
+                    Some(i) => tiles::open(ui, w, d, i, main_h),
+                    None => market(ui, w, d, main_h),
+                }
+            });
+            ui.add_space(10.0);
+            tiles::strip(ui, w, d, tiles_h);
+        })
+    });
+    if d.connect {
+        connect(ui, w, d, port);
+    }
+}
+
+fn transport(ui: &mut Ui, w: &mut World, d: &mut Desk) {
+    let sim = w.src == Source::Sim;
+    ui.horizontal(|ui| {
+        if sim {
+            let label = if w.play { "Pause" } else { "Play" };
+            let b = Button::new(RichText::new(label).font(strong(14.5))).min_size(vec2(70.0, 30.0));
+            if ui.add_enabled(!w.over && w.eng.ready(), b).on_hover_text("Space").clicked() {
+                w.play = !w.play;
+            }
+            choose(ui, &mut w.speed, &[(1.0, "1×"), (10.0, "10×"), (60.0, "60×"), (300.0, "300×")]);
+        }
+        ui.add_space(6.0);
+        ui.label(RichText::new(clock(w.clock0 + w.eng.now as f64)).font(strong(17.0)));
+        if w.eng.ready() {
+            let s = w.eng.state;
+            let i = (0..3).max_by(|a, b| s[*a].total_cmp(&s[*b])).unwrap();
+            let (r, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
+            ui.painter().rect_filled(r, 2.0, REGIME[i]);
+            let name = ["Calm", "Active", "Stress"][i];
+            ui.label(format!("{name}, {} sure", pct(s[i], 0))).on_hover_text("What the hidden Markov model makes of the last minutes");
+        }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if ui.button(if sim { "Connect IBKR" } else { "Prices" }).on_hover_text("Choose where prices come from").clicked() {
+                d.connect = true;
+            }
+            if sim {
+                if ui.button("New day").on_hover_text("Start another simulated day. Your settings stay").clicked() {
+                    w.new_day(w.seed.wrapping_mul(1103515245).wrapping_add(12345) % 100_000);
+                }
+                let on = w.shocked();
+                let b = Button::new(if on { "Shock running" } else { "Shock the market" });
+                if ui.add_enabled(!on && !w.over && w.eng.ready(), b).on_hover_text("Take away 80% of resting orders for five minutes and send in sellers").clicked() {
+                    w.shock();
+                }
+            }
+        });
+    });
+}
+
+fn warming(ui: &mut Ui, w: &World) {
+    ui.add_space(ui.available_height() * 0.3);
+    ui.vertical_centered(|ui| {
+        let live = w.src != Source::Sim;
+        ui.label(head(if live { "Collecting prices for the first fit" } else { "Running the first half hour" }, 22.0));
+        ui.add_space(4.0);
+        ui.label(dim(if live {
+            format!("The models need {} minutes of prices. {} minutes in.", WARM / 60, w.eng.now / 60)
+        } else {
+            "The models need 31 minutes of prices before they say anything.".into()
+        }));
+        ui.add_space(12.0);
+        ui.add(ProgressBar::new(w.warm()).desired_width(340.0).desired_height(6.0).fill(TEAL));
+    });
+}
+
+const LINES: [(&str, Color32); 4] = [("Price", INK), ("Estimated fair value", INDIGO), ("Your maker's quotes", TEAL), ("Your trades", RED)];
+
+fn market(ui: &mut Ui, w: &World, d: &mut Desk, height: f32) {
+    let e = &w.eng;
+    let mut on = vec![];
+    ui.horizontal(|ui| {
+        let name = match &w.src {
+            Source::Sim => "Simulated stock".to_string(),
+            Source::Ib { symbol, .. } => symbol.clone(),
+        };
+        ui.label(head(name, 22.0));
+        ui.label(RichText::new(usd(e.mid() / 100.0, 3)).font(strong(22.0)));
+        ui.add_space(10.0);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            choose(ui, &mut d.window, &[(3600, "1 h"), (1800, "30 min"), (900, "15 min"), (300, "5 min")]);
+        });
+    });
+    ui.horizontal(|ui| on = legend(ui, "market", &LINES));
+    let n = d.window.min(e.h.mid.len());
+    let (x0, x1) = ((e.now - n + 1) as f64, e.now as f64 + n as f64 * 0.012);
+    let xs = |i: usize| x0 + i as f64;
+    let (mid, lvl, band, bid, ask) = (e.h.mid.tail(n), e.h.level.tail(n), e.h.band.tail(n), e.h.bid.tail(n), e.h.ask.tail(n));
+    let width = ui.available_width();
+    let low = (0.28 * height).clamp(84.0, 116.0);
+    let h1 = (height - low - 114.0).max(90.0);
+    let y = span(mid.iter().chain(&lvl), 0.12);
+    let y = if y.1 - y.0 < 6.0 { let c = 0.5 * (y.0 + y.1); (c - 3.0, c + 3.0) } else { y };
+    let text = format!("Price over the last {} minutes, now {}", n / 60, usd(e.mid() / 100.0, 2));
+    let g = plot(ui, vec2(width, h1), [58.0, 10.0, 6.0, 10.0], (x0, x1), y, &text);
+    g.grid_y(5, |v| usd(v / 100.0, 2));
+    // Regime strip along the foot of the chart.
+    let st = e.reg.len();
+    for k in 0..(n / 60 + 1).min(st) {
+        let p = e.reg[st - 1 - k];
+        let i = (0..3).max_by(|a, b| p[*a].total_cmp(&p[*b])).unwrap();
+        let end = (e.now / 60 * 60) as f64 - 60.0 * k as f64;
+        let r = Rect::from_x_y_ranges(g.sx((end - 60.0).max(x0))..=g.sx(end) - 1.0, g.r.bottom() + 3.0..=g.r.bottom() + 8.0);
+        if r.width() > 0.0 {
+            g.p.rect_filled(r, 0.0, REGIME[i]);
+        }
+    }
+    if on[1] {
+        g.band((0..n).map(|i| (xs(i), lvl[i] - band[i], lvl[i] + band[i])), fade(INDIGO, 0.16));
+        g.line((0..n).map(|i| (xs(i), lvl[i])), fade(INDIGO, 0.9), 1.5);
+    }
+    if on[2] {
+        for q in [&bid, &ask] {
+            g.steps((0..n).map(|i| (xs(i), q[i])), fade(TEAL, 0.6), 1.0);
+        }
+    }
+    if on[0] {
+        g.line((0..n).map(|i| (xs(i), mid[i])), INK, 1.6);
+    }
+    if on[3] {
+        for (t, lots, px) in e.you.fills.iter().filter(|f| f.0 >= x0) {
+            let c = g.at(*t, *px);
+            let s = if *lots > 0.0 { -1.0 } else { 1.0 };
+            let tri = vec![c + vec2(0.0, 7.0 * s), c + vec2(-6.0, -5.0 * s), c + vec2(6.0, -5.0 * s)];
+            g.c.add(Shape::convex_polygon(tri, if *lots > 0.0 { INDIGO } else { RED }, Stroke::new(2.0, BG)));
+        }
+    }
+
+    // Profit of the three accounts on the same time axis.
+    let (net, base, you) = (e.h.net.tail(n), e.h.base.tail(n), e.h.you.tail(n));
+    let traded = !e.you.fills.is_empty();
+    ui.add_space(2.0);
+    let names: &[(&str, Color32)] = &[("Maker, your settings", TEAL), ("Maker, default settings", DIM), ("Your own trades", INDIGO)];
+    let mut on2 = vec![];
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Profit after fees").font(strong(13.5)));
+        ui.add_space(6.0);
+        on2 = legend(ui, "profit", if traded { names } else { &names[..2] });
+    });
+    let zero = [0.0];
+    let shown: Vec<&Vec<f64>> = [&net, &base, &you].into_iter().zip(on2.iter()).filter(|q| *q.1).map(|q| q.0).collect();
+    let y2 = span(shown.iter().flat_map(|v| v.iter()).chain(&zero), 0.12);
+    let y2 = if y2.1 - y2.0 < 10.0 { (y2.0 - 5.0, y2.1 + 5.0) } else { y2 };
+    let g2 = plot(ui, vec2(width, low), [58.0, 10.0, 4.0, 22.0], (x0, x1), y2, "Profit after fees of your maker, the default maker and your own trades");
+    g2.grid_y(3, |v| usd(v, 0));
+    g2.hline(0.0, EDGE);
+    for ((v, c), on) in [(&base, DIM), (&net, TEAL), (&you, INDIGO)].into_iter().zip([1, 0, 2].map(|i| on2.get(i).copied().unwrap_or(false))) {
+        if on {
+            g2.line((0..n).map(|i| (xs(i), v[i])), c, 1.8);
+        }
+    }
+    g2.grid_x(&time_ticks(w.clock0, x0, x1, 9.0), time_label(w.clock0, x0, x1));
+    if let Some(x) = g.hover().or(g2.hover()) {
+        let i = ((x - x0).round().max(0.0) as usize).min(n - 1);
+        let mut rows = vec![row(&clock(w.clock0 + xs(i)), "".into(), Color32::TRANSPARENT), row("Price", usd(mid[i] / 100.0, 3), INK), row("Fair value", usd(lvl[i] / 100.0, 3), INDIGO)];
+        if bid[i].is_finite() || ask[i].is_finite() {
+            rows.push(row("Quotes", format!("{} / {}", num(bid[i] / 100.0, 2), num(ask[i] / 100.0, 2)), TEAL));
+        }
+        rows.push(row("Maker", usd(net[i], 0), TEAL));
+        rows.push(row("Default maker", usd(base[i], 0), DIM));
+        if traded {
+            rows.push(row("You", usd(you[i], 0), INDIGO));
+        }
+        g.vline(xs(i), fade(INK, 0.35));
+        g2.vline(xs(i), fade(INK, 0.35));
+        g.dot(xs(i), mid[i], 3.5, INK);
+        if g.hover().is_some() { &g } else { &g2 }.readout(g.sx(xs(i)), &rows);
+    }
+}
+
+fn maker(ui: &mut Ui, w: &mut World) {
+    let e = &mut w.eng;
+    ui.horizontal(|ui| {
+        ui.label(head("Market maker", 17.0));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if ui.add_enabled(e.maker != Maker::default(), Button::new("Reset")).on_hover_text("Back to the default settings").clicked() {
+                e.maker = Maker::default();
+            }
+        });
+    });
+    ui.label(small("It posts a bid and an ask and tries to earn the gap. Change how it behaves and compare it with the defaults on the same market."));
+    ui.add_space(4.0);
+    let m = &mut e.maker;
+    ui.checkbox(&mut m.on, "Quoting");
+    ui.add_enabled_ui(m.on, |ui| {
+        knob(ui, "Caution about its position", num(m.gamma, 3), "Risk aversion in the Avellaneda-Stoikov model. Higher moves the quotes harder to get back to zero shares", Slider::new(&mut m.gamma, 0.001..=0.1).logarithmic(true));
+        knob(ui, "Order size", format!("{} shares", num(100.0 * m.lots, 0)), "Shares in each quote", Slider::new(&mut m.lots, 1.0..=10.0).step_by(1.0));
+        knob(ui, "Loss budget", usd(m.budget, 0), "The average loss it accepts in the worst 2.5% of the next 30 minutes. This caps its position", Slider::new(&mut m.budget, 50.0..=2000.0).step_by(50.0));
+        ui.checkbox(&mut m.forecast, "Lean on the price forecast").on_hover_text("Move both quotes toward where the four signals expect the price to go");
+        ui.checkbox(&mut m.gate, "Stand down in stress").on_hover_text("When stress is likelier than not, only quote to close the position");
+    });
+    let mid = e.mid();
+    let (a, b) = (e.mine.net(mid), e.base.net(mid));
+    ui.add_space(4.0);
+    pair(ui, "Your settings", usd(a, 0), tone(a));
+    pair(ui, "Default settings", usd(b, 0), tone(b));
+    pair(ui, "Its position", format!("{} shares", num(100.0 * e.mine.q, 0)), INK);
+    ui.horizontal(|ui| {
+        if ui.add_enabled(e.mine.q.abs() > 1e-9, Button::new("Close position")).on_hover_text("Sell or buy it back at the current quote").clicked() {
+            if let Some(b) = e.book {
+                e.mine.flatten(&b);
+                e.say("You", "Closed the maker's position at the market".into());
+            }
+        }
+        if ui.button("Start over").on_hover_text("Set both makers back to zero").clicked() {
+            e.restart_makers();
+        }
+    });
+}
+
+fn practice(ui: &mut Ui, w: &mut World, d: &mut Desk) {
+    ui.label(head("Practice trading", 17.0));
+    ui.label(small(if w.src == Source::Sim { "Your orders move the simulated market. Nothing is sent to IBKR." } else { "Filled on paper inside this app at the live quote. Nothing is sent to IBKR." }));
+    ui.add_space(2.0);
+    choose(ui, &mut d.lots, &[(1.0, "100"), (5.0, "500"), (20.0, "2,000"), (100.0, "10,000")]);
+    let Some(b) = w.eng.book else { return };
+    let can = w.eng.ready() && !w.over && !w.waiting();
+    ui.horizontal(|ui| {
+        let size = vec2((RAIL - 34.0 - 8.0) / 2.0, 36.0);
+        let mut go = |ui: &mut Ui, text: String, c: Color32, lots: f64, key: &str| {
+            let b = Button::new(RichText::new(text).font(strong(14.5))).min_size(size).stroke(Stroke::new(1.5, c));
+            if ui.add_enabled(can, b).on_hover_text(key).clicked() {
+                w.order(lots);
+            }
+        };
+        go(ui, format!("Buy {}", num(b.pa / 100.0, 2)), INDIGO, d.lots, "B");
+        go(ui, format!("Sell {}", num(b.pb / 100.0, 2)), RED, -d.lots, "S");
+    });
+    let mid = w.eng.mid();
+    let you = &w.eng.you;
+    let net = you.net(mid);
+    pair(ui, "Your position", format!("{} shares", num(100.0 * you.q, 0)), INK);
+    pair(ui, "Your profit after fees", usd(net, 2), tone(net));
+    if let Some(o) = w.last_order {
+        let n = 100.0 * o.lots.abs();
+        ui.label(small(format!("{} {} at {}. That cost {}, or {}¢ a share, against the mid price.", if o.lots > 0.0 { "Bought" } else { "Sold" }, num(n, 0), usd(o.px / 100.0, 3), usd(o.cost, 2), num(100.0 * o.cost / n, 2))));
+    }
+    let q = you.q;
+    if ui.add_enabled(can && q != 0.0, Button::new("Close your position")).clicked() {
+        w.order(-q);
+    }
+}
+
+fn connect(ui: &mut Ui, w: &mut World, d: &mut Desk, port: &mut u16) {
+    let ctx = ui.ctx().clone();
+    let key = Id::unique("symbol");
+    let mut sym: String = ctx.data(|q| q.get_temp(key)).unwrap_or("SPY".into());
+    let m = Modal::new(Id::unique("connect")).show(&ctx, |ui| {
+        ui.set_width(430.0);
+        ui.label(head("Where prices come from", 20.0));
+        ui.add_space(4.0);
+        ui.label(dim("Use the built-in simulator, or live ticks from TWS or IB Gateway on this computer. Northbook reads prices from paper accounts only, and has no way to send an order."));
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            let l = ui.label("US stock or fund");
+            ui.add(TextEdit::singleline(&mut sym).desired_width(90.0).char_limit(8)).labelled_by(l.id);
+        });
+        sym = sym.trim_start().to_uppercase();
+        ui.horizontal(|ui| {
+            ui.label("Connect to");
+            choose(ui, port, &[(4002, "IB Gateway, paper"), (7497, "TWS, paper")]);
+        });
+        ui.add_space(6.0);
+        match &w.link {
+            Link::Busy(s) => {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(s);
+                });
+            }
+            Link::Failed(s) => {
+                ui.label(RichText::new("Could not connect").font(strong(14.5)));
+                ui.add(Label::new(s).wrap());
+            }
+            Link::Live => {
+                ui.label("Connected. The models need 31 minutes of prices before the first fit.");
+            }
+            Link::Off => {}
+        }
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            let busy = matches!(w.link, Link::Busy(_));
+            if !busy && primary(ui, if w.link == Link::Live { "Reconnect" } else { "Connect" }).clicked() && !sym.trim().is_empty() {
+                w.wish = Some((*port, sym.trim().to_string()));
+            }
+            if (busy || w.src != Source::Sim) && ui.button("Use the simulator").clicked() {
+                if w.src == Source::Sim { w.disconnect() } else { w.new_day(w.seed) }
+                d.connect = false;
+            }
+            if ui.button("Close").clicked() {
+                d.connect = false;
+            }
+        });
+    });
+    if m.should_close() {
+        d.connect = false;
+    }
+    ctx.data_mut(|q| q.insert_temp(key, sym));
+}
+
+/// A sentence for each model about what it says right now.
+pub fn says(e: &Engine, i: usize) -> String {
+    let c = |v: f64, d: usize| format!("{}¢", num(v, d));
+    let Some(g) = &e.garch else { return String::new() };
+    match i {
+        0 => {
+            let t = e.tail.as_ref().unwrap();
+            format!("Holding 100 shares for 30 minutes loses {} on average in the worst 2.5% of simulated paths. A {} budget allows {} shares.", usd(t.es, 0), usd(e.maker.budget, 0), num(100.0 * e.cap.floor(), 0))
+        }
+        1 => {
+            let (s, l) = (e.var.sqrt(), g.long_run().sqrt());
+            if g.half_life() > 240.0 {
+                return format!("A normal 30-second move is now {}. Today's data show no sign of bursts fading, so there is no long-run level to compare it with yet.", c(s, 1));
+            }
+            let fade = g.half_life() * 0.5;
+            format!("A normal 30-second move is now {}, {} the long-run {}. Half of a burst fades in {}.", c(s, 1), if s > l * 1.05 { "above" } else if s < l * 0.95 { "below" } else { "close to" }, c(l, 1), if fade < 1.5 { "about a minute".into() } else { format!("{} minutes", num(fade, 0)) })
+        }
+        2 => {
+            let m = e.hmm.as_ref().unwrap();
+            let k = (0..3).max_by(|a, b| e.state[*a].total_cmp(&e.state[*b])).unwrap();
+            format!("The market looks {} ({} sure). Such spells last about {} minutes.", ["calm", "active", "stressed"][k], pct(e.state[k], 0), num(1.0 / (1.0 - m.a[k][k]), 0))
+        }
+        3 => {
+            let Some(h) = &e.hawkes else { return "Too few trades so far to say whether they come in bursts.".into() };
+            format!("Each trade sets off {} more on average, and half of that reaction is over in {} seconds.", num(h.branching(), 2), num(2f64.ln() / h.beta, 2))
+        }
+        4 => {
+            let p = e.edge.p_positive();
+            format!("After {} fills, each earned {} a share before fees and {} after. Chance the maker has a real edge: {}.", num(e.edge.n as f64, 0), c(e.raw.m, 2), c(e.edge.m, 2), if p < 0.001 { "under 0.1%".into() } else { pct(p, if p < 0.1 { 1 } else { 0 }) })
+        }
+        5 => {
+            let l = e.level.unwrap();
+            format!("Trades bounce about {} around fair value, so each print moves the estimate by {} of its surprise.", c(l.r.sqrt(), 1), pct(l.steady_gain(), 0))
+        }
+        6 => format!("Buying 1,000 shares more than are sold moves the price {} (standard error {}).", c(10.0 * e.kyle.b, 1), c(10.0 * e.kyle.se, 1)),
+        7 => format!("Order flow explains {} of price moves in the same ten seconds, but {} of the next ten.", pct(e.ofi.r2, 0), pct(e.ofi_next.r2.max(0.0), 1)),
+        8 => {
+            let q = &e.quotes;
+            let s = |v: Option<f64>, n: &str| v.map_or(format!("no {n}"), |p| format!("{n} {}", usd(p / 100.0, 2)));
+            let d = q.r - e.mid();
+            format!("Quoting {} and {}. Given its forecast and the {} shares it holds, it values the stock {} {} the mid price.", s(q.bid, "bid"), s(q.ask, "ask"), num(100.0 * e.mine.q, 0), c(d.abs(), 1), if d < 0.0 { "below" } else { "above" })
+        }
+        _ => {
+            let s = e.sale.as_ref().unwrap();
+            format!("Selling {} shares over {} minutes: {} sold, {} left.", num(100.0 * s.x, 0), num(PARENT / 60.0, 0), num(100.0 * s.sold, 0), num(100.0 * (s.x - s.sold), 0))
+        }
+    }
+}
+
+/// Dollars a sale has cost so far against the price when it began.
+pub fn sale_cost(e: &Engine) -> f64 {
+    e.sale.as_ref().map_or(0.0, |s| s.sold * s.arrive - s.cash)
+}
+
+pub fn cursor(r: Response) -> Response {
+    r.on_hover_cursor(egui::CursorIcon::PointingHand)
+}

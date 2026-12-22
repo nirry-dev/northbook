@@ -1,0 +1,2 @@
+{"when": "2026-12-21T21:03:38", "registry": "372f5b43e542", "passed": [], "control": "G50"}
+{"when": "2026-12-21T21:08:56", "registry": "bb9552a67547", "passed": ["G50"], "control": "G50"}

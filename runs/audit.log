@@ -1,0 +1,2 @@
+316 checks, 0 disagreements; max diff gross 4.16e-17 cost 6.51e-19 net 1.21e-14
+diagnosis {'explanation': 'claims omit the cost of the closing trade held[T-1]-held[T-2] at the open of the last day; the definitions book it', 'strategies_still_disagreeing': 28, 'max_daily_diff': 0.0005644638437524458, 'g50_vault_sharpe': 0.1841774822544608, 'g50_vault_psr': 0.6574731304237419, 'g50_vault_sharpe_diff': np.float64(0.0003963777926302703), 'g50_vault_psr_diff': 0.0003170619663973584}

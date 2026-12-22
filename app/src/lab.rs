@@ -1,0 +1,315 @@
+//! The 31 daily ideas, judged live. Returns come from the Python campaign; everything after them
+//! (costs, hedge, Sharpe ratios, gates, overfit risk) is recomputed here so it can be changed.
+//!
+//! Held-back years are only present for ideas that passed research. The others were never exported.
+
+use crate::math::*;
+use serde::Deserialize;
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Official {
+    pub sharpe: f64,
+    pub beats_luck: f64,
+    pub double_cost: f64,
+    pub regimes: usize,
+    pub cost_year: f64,
+    pub verdict: String,
+    pub vault: Option<Vault>,
+}
+#[derive(Deserialize, Clone, Debug)]
+pub struct Vault {
+    pub sharpe: f64,
+    pub psr: f64,
+    pub interval: [f64; 2],
+}
+#[derive(Deserialize, Clone, Debug)]
+pub struct Idea {
+    pub id: String,
+    pub family: String,
+    /// Short enough for a table column.
+    pub name: String,
+    pub claim: String,
+    pub model: String,
+    pub days: usize,
+    pub official: Official,
+    #[serde(skip)]
+    pub gross: Vec<f64>,
+    #[serde(skip)]
+    pub cost: Vec<f64>,
+}
+#[derive(Deserialize, Clone, Debug)]
+pub struct Power {
+    pub sharpe: f64,
+    pub found: f64,
+    pub n: usize,
+}
+#[derive(Deserialize, Clone, Debug)]
+pub struct Strat {
+    pub name: String,
+    pub mean: f64,
+    pub se: f64,
+    pub sd: f64,
+    pub es: f64,
+}
+#[derive(Deserialize, Clone, Debug)]
+pub struct ExecFacts {
+    pub sigma: f64,
+    pub eta: f64,
+    pub normal: Vec<Strat>,
+    pub shock: Vec<Strat>,
+}
+#[derive(Deserialize, Clone, Debug)]
+pub struct Lab {
+    pub ideas: Vec<Idea>,
+    pub dates: Vec<String>,
+    pub start: usize,
+    pub split: usize,
+    pub bar: Vec<f64>,
+    pub worlds: usize,
+    pub accept_rate: f64,
+    pub naive_rate: f64,
+    pub power: Vec<Power>,
+    pub pbo: f64,
+    pub source: String,
+    pub exec: ExecFacts,
+    pub kyle_left: f64,
+    #[serde(skip)]
+    pub market: Vec<f64>,
+    #[serde(skip)]
+    pub regime: Vec<u8>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Hedge {
+    Trailing,
+    Fixed,
+    None,
+}
+
+impl Hedge {
+    pub const ALL: [Hedge; 3] = [Hedge::Trailing, Hedge::Fixed, Hedge::None];
+    pub fn name(self) -> &'static str {
+        ["Past year", "Fixed", "None"][self as usize]
+    }
+}
+
+/// The rules an idea is judged by. `Rules::official()` is what was registered.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Judge {
+    pub costs: f64,
+    pub hedge: Hedge,
+    /// Yearly charge for carrying the market hedge, as a fraction of its size.
+    pub carry: f64,
+    pub luck: f64,
+    pub regimes: usize,
+    pub pbo: f64,
+    pub from: usize,
+    pub to: usize,
+    pub winners_only: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Row {
+    pub sharpe: f64,
+    pub luck: f64,
+    pub double: f64,
+    pub regimes: usize,
+    pub cost_year: f64,
+    pub ok: [bool; 4],
+    pub pass: bool,
+}
+
+impl Idea {
+    pub fn official_words(&self) -> &'static str {
+        match self.official.verdict.as_str() {
+            "rejected" => "Rejected in research",
+            "failed vault" => "Failed in the held-back years",
+            _ => "Passed",
+        }
+    }
+}
+
+impl Row {
+    pub fn why(&self) -> &'static str {
+        match self.ok {
+            _ if self.sharpe <= 0.0 => "No profit after costs",
+            [false, ..] => "Within the range of luck",
+            [_, false, ..] => "Too thin for its costs",
+            [_, _, false, _] => "Works in too few states",
+            [_, _, _, false] => "Search looks overfitted",
+            _ => "Passes",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Verdict {
+    pub rows: Vec<Row>,
+    pub pbo: f64,
+    pub pbo_of: usize,
+    pub bar: f64,
+}
+
+const YEAR: f64 = 252.0;
+
+pub fn sharpe(x: &[f64]) -> f64 {
+    let n = x.len() as f64;
+    if n < 2.0 {
+        return 0.0;
+    }
+    let s = (var(x) * n / (n - 1.0)).sqrt();
+    if s > 1e-12 { mean(x) / s } else { 0.0 }
+}
+
+/// Probability that the true Sharpe is above zero, allowing for skew and fat tails.
+pub fn psr(x: &[f64]) -> f64 {
+    let (m, s) = (mean(x), var(x).sqrt());
+    let sr = sharpe(x);
+    if sr == 0.0 {
+        return 0.5;
+    }
+    let mom = |k: i32| x.iter().map(|v| ((v - m) / s).powi(k)).sum::<f64>() / x.len() as f64;
+    let v = (1.0 - mom(3) * sr + (mom(4) - 1.0) / 4.0 * sr * sr).max(1e-12);
+    norm_cdf(sr * (x.len() as f64 - 1.0).sqrt() / v.sqrt())
+}
+
+/// How often the in-sample winner lands in the bottom half out of sample, over all splits of 12 blocks.
+pub fn pbo(r: &[&[f64]]) -> f64 {
+    let k = r.len();
+    if k < 2 || r[0].len() < 120 {
+        return f64::NAN;
+    }
+    let len = r[0].len() / 12;
+    let off = r[0].len() - 12 * len;
+    let sums: Vec<[(f64, f64); 12]> = r
+        .iter()
+        .map(|x| std::array::from_fn(|b| x[off + b * len..off + (b + 1) * len].iter().fold((0.0, 0.0), |a, v| (a.0 + v, a.1 + v * v))))
+        .collect();
+    let n = 6.0 * len as f64;
+    let sr = |s: &[(f64, f64); 12], mask: u32| {
+        let (a, b) = (0..12).filter(|i| mask >> i & 1 == 1).fold((0.0, 0.0), |q, i| (q.0 + s[i].0, q.1 + s[i].1));
+        let mu = a / n;
+        mu / (b / n - mu * mu).max(1e-18).sqrt()
+    };
+    let (mut bad, mut all) = (0, 0);
+    for mask in 0u32..4096 {
+        if mask.count_ones() != 6 {
+            continue;
+        }
+        let best = (0..k).map(|i| (i, sr(&sums[i], mask))).fold((0, f64::NEG_INFINITY), |a, b| if b.1 > a.1 { b } else { a }).0;
+        let out: Vec<f64> = sums.iter().map(|s| sr(s, !mask & 4095)).collect();
+        let below = out.iter().filter(|v| **v < out[best]).count() as f64;
+        let ties = out.iter().filter(|v| **v == out[best]).count() as f64 - 1.0;
+        if (below + 0.5 * ties + 1.0) / (k as f64 + 1.0) <= 0.5 {
+            bad += 1;
+        }
+        all += 1;
+    }
+    bad as f64 / all as f64
+}
+
+impl Lab {
+    pub fn load() -> Lab {
+        let mut l: Lab = serde_json::from_slice(include_bytes!("../assets/lab.json")).expect("embedded results");
+        let raw = include_bytes!("../assets/returns.bin");
+        let mut at = 0;
+        let mut take = |n: usize| -> Vec<f64> {
+            let v = raw[at..at + 8 * n].chunks_exact(8).map(|c| f64::from_le_bytes(c.try_into().unwrap())).collect();
+            at += 8 * n;
+            v
+        };
+        l.market = take(l.dates.len());
+        for i in &mut l.ideas {
+            i.gross = take(i.days);
+            i.cost = take(i.days);
+        }
+        l.regime = raw[at..].to_vec();
+        l
+    }
+
+    pub fn official(&self) -> Judge {
+        Judge { costs: 1.0, hedge: Hedge::Trailing, carry: 0.0, luck: 0.95, regimes: 2, pbo: 0.20, from: self.start, to: self.split, winners_only: false }
+    }
+
+    /// Daily returns after costs and the chosen market hedge.
+    pub fn net(&self, i: usize, costs: f64, hedge: Hedge, carry: f64) -> Vec<f64> {
+        let d = &self.ideas[i];
+        let x: Vec<f64> = d.gross.iter().zip(&d.cost).map(|(g, c)| g - costs * c).collect();
+        let m = &self.market[..x.len()];
+        let beta: Vec<f64> = match hedge {
+            Hedge::None => return x,
+            Hedge::Fixed => {
+                let (a, b) = (&x[self.start..self.split], &m[self.start..self.split]);
+                let (ma, mb) = (mean(a), mean(b));
+                let c = a.iter().zip(b).map(|(p, q)| (p - ma) * (q - mb)).sum::<f64>() / b.iter().map(|q| (q - mb) * (q - mb)).sum::<f64>();
+                vec![c; x.len()]
+            }
+            Hedge::Trailing => {
+                let run = |f: &dyn Fn(usize) -> f64| {
+                    let mut c = vec![0.0];
+                    for t in 0..x.len() {
+                        c.push(c[t] + f(t));
+                    }
+                    c
+                };
+                let (sx, sm, sxm, smm) = (run(&|t| x[t]), run(&|t| m[t]), run(&|t| x[t] * m[t]), run(&|t| m[t] * m[t]));
+                let n = 252.0;
+                (0..x.len())
+                    .map(|t| {
+                        if t < 254 {
+                            return 0.0;
+                        }
+                        let (a, b) = (t - 253, t - 1);
+                        let (mx, mm) = ((sx[b] - sx[a]) / n, (sm[b] - sm[a]) / n);
+                        ((sxm[b] - sxm[a]) / n - mx * mm) / ((smm[b] - smm[a]) / n - mm * mm)
+                    })
+                    .collect()
+            }
+        };
+        (0..x.len()).map(|t| x[t] - beta[t] * m[t] - beta[t].abs() * carry / YEAR).collect()
+    }
+
+    pub fn judge(&self, j: &Judge) -> Verdict {
+        let (a, b) = (j.from, j.to);
+        let nets: Vec<Vec<f64>> = (0..self.ideas.len()).map(|i| self.net(i, j.costs, j.hedge, j.carry)).collect();
+        let bar = sorted(&self.bar);
+        let mut rows: Vec<Row> = nets
+            .iter()
+            .enumerate()
+            .map(|(i, n)| {
+                let r = &n[a..b];
+                let sr = sharpe(r) * YEAR.sqrt();
+                let double = sharpe(&self.net(i, 2.0 * j.costs, j.hedge, j.carry)[a..b]) * YEAR.sqrt();
+                let regimes = (0..3u8)
+                    .filter(|s| {
+                        let v: Vec<f64> = (a..b).filter(|t| self.regime[t - self.start] == *s).map(|t| n[t]).collect();
+                        v.len() > 60 && sharpe(&v) > 0.0
+                    })
+                    .count();
+                let luck = bar.iter().filter(|v| **v < sr).count() as f64 / bar.len() as f64;
+                let cost_year = j.costs * mean(&self.ideas[i].cost[a..b]) * YEAR;
+                Row { sharpe: sr, luck, double, regimes, cost_year, ok: [luck >= j.luck, double > 0.0, regimes >= j.regimes, true], pass: false }
+            })
+            .collect();
+        let pool: Vec<&[f64]> = nets.iter().zip(&rows).filter(|(_, r)| !j.winners_only || r.sharpe > 0.0).map(|(n, _)| &n[a..b]).collect();
+        let p = pbo(&pool);
+        for r in &mut rows {
+            r.ok[3] = !(p > j.pbo);
+            r.pass = r.ok.iter().all(|v| *v);
+        }
+        Verdict { rows, pbo: p, pbo_of: pool.len(), bar: quantile(&bar, j.luck) }
+    }
+
+    /// Running total of returns at 10% volatility from `from`, sampled weekly: (day index, total).
+    pub fn curve(&self, i: usize, j: &Judge) -> Vec<(usize, f64)> {
+        let n = self.net(i, j.costs, j.hedge, j.carry);
+        let s = (var(&n[self.start..self.split]) * YEAR).sqrt().max(1e-9) / 0.10;
+        let mut c = 0.0;
+        (self.start..n.len())
+            .filter_map(|t| {
+                c += n[t] / s;
+                ((t - self.start) % 5 == 0).then_some((t, c))
+            })
+            .collect()
+    }
+}

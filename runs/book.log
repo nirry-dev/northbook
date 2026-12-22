@@ -1,0 +1,27 @@
+
+informed: forecast R2 0.049, OFI R2 same 0.68 / next 0.025, Kyle 0.083, k 1.42, n 0.65 (5s)
+  K1   -2899.2 $/day  sd   387.5  sr -7.44 p 1.000 fills 2480
+  K2    +162.7 $/day  sd   298.6  sr +0.54 p 0.000 fills 984
+  K3     -69.4 $/day  sd    66.1  sr -1.04 p 1.000 fills 29
+  K4    +171.7 $/day  sd   343.9  sr +0.50 p 0.000 fills 980
+  K5      +0.0 $/day  sd     0.0  sr +0.00 p 1.000 fills 0
+  Q1  -13283.4 $/day  sd  2524.1  sr -5.24 p 1.000 fills 9874  spread +0.42 markout -0.14
+  Q2   -8883.0 $/day  sd  1591.7  sr -5.55 p 1.000 fills 7525  spread +0.40 markout -0.07
+  Q3   -6147.2 $/day  sd  1473.4  sr -4.15 p 1.000 fills 5639  spread +0.36 markout -0.04
+  Q4   -3295.9 $/day  sd  1444.9  sr -2.27 p 1.000 fills 4680  spread +0.35 markout +0.12
+  Q5   -3236.7 $/day  sd  1414.5  sr -2.28 p 1.000 fills 4607  spread +0.35 markout +0.13
+  normal: All at once 15201 +/- 277, sd 5533, worst 2.5% 41245; Even slices (TWAP) 652 +/- 44, sd 8734, worst 2.5% 21522; Almgren-Chriss 682 +/- 43, sd 6711, worst 2.5% 19149
+  shock: All at once 15201 +/- 277, sd 5533, worst 2.5% 41245; Even slices (TWAP) 12511 +/- 54, sd 8603, worst 2.5% 33679; Almgren-Chriss 10049 +/- 50, sd 6306, worst 2.5% 25761
+
+blank: forecast R2 0.001, OFI R2 same 0.41 / next 0.003, Kyle 0.041, k 1.57, n 0.64 (9s)
+  K1      +0.0 $/day  sd     0.0  sr +0.00 p 1.000 fills 0
+  K2      +0.0 $/day  sd     0.0  sr +0.00 p 1.000 fills 0
+  K3      +0.0 $/day  sd     0.0  sr +0.00 p 1.000 fills 0
+  K4      +0.0 $/day  sd     0.0  sr +0.00 p 1.000 fills 0
+  K5      +0.0 $/day  sd     0.0  sr +0.00 p 1.000 fills 0
+  Q1   -2248.5 $/day  sd   846.5  sr -2.64 p 1.000 fills 8315  spread +0.50 markout +0.35
+  Q2   -2478.8 $/day  sd   889.9  sr -2.77 p 1.000 fills 8048  spread +0.47 markout +0.33
+  Q3   -2288.1 $/day  sd   833.4  sr -2.73 p 1.000 fills 6997  spread +0.46 markout +0.32
+  Q4   -2222.9 $/day  sd   825.6  sr -2.68 p 1.000 fills 6906  spread +0.46 markout +0.32
+  Q5   -1937.8 $/day  sd   759.5  sr -2.54 p 1.000 fills 5789  spread +0.43 markout +0.31
+10s

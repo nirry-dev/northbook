@@ -1,0 +1,14 @@
+# Built or installed
+.venv/
+app/target/
+__pycache__/
+.pytest_cache/
+*.egg-info/
+
+# Editor and assistant settings for one computer
+.claude/
+
+# Downloaded prices, and the audit files made from them: the provider's data, not ours to pass on.
+# python -m northbook.lab.prices --source yahoo, then python -m northbook.lab.campaign
+data/*.parquet
+runs/audit_*.npz

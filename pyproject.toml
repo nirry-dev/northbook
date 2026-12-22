@@ -1,0 +1,20 @@
+[project]
+name = "northbook"
+version = "0.1.0"
+description = "Ten-model quant research lab for an IBKR Canada account. Research and paper only."
+requires-python = ">=3.12"
+dependencies = ["numpy", "scipy", "pandas", "numba", "ib_async==3.1.0", "yfinance", "aiohttp", "pyarrow"]
+
+[project.optional-dependencies]
+dev = ["pytest", "pytest-xdist", "arch", "hmmlearn"]
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["northbook*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests", "audit"]
+pythonpath = ["."]

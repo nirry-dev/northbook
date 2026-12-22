@@ -1,0 +1,35 @@
+registry bb9552a67547: 31 trials, research 2009-04-30 to 2021-12-31, vault to 2026-12-18
+controls done in 200s: naive 9.0%, lab 0.0% false accepts; power 0.30:0%, 0.56:8%, 0.81:10%, 1.07:40%, 1.57:75%, 2.07:92%
+PBO 0.06, luck bar 0.63, passed research: ['G50'], naive winner G50
+  G50 +0.68 beats luck 99% 2x +0.67 reg 3 gross +0.154 cost 0.001 failed vault  vault +0.18 (psr 0.66)
+  G30 +0.58 beats luck 92% 2x +0.57 reg 3 gross +0.142 cost 0.001 rejected
+  G70 +0.55 beats luck 90% 2x +0.54 reg 2 gross +0.148 cost 0.001 rejected
+  H90 +0.45 beats luck 74% 2x +0.42 reg 3 gross +0.145 cost 0.002 rejected
+ T63S +0.39 beats luck 67% 2x +0.27 reg 1 gross +0.066 cost 0.020 rejected
+   VG +0.33 beats luck 56% 2x +0.28 reg 3 gross +0.119 cost 0.003 rejected
+  H80 +0.33 beats luck 56% 2x +0.30 reg 2 gross +0.121 cost 0.002 rejected
+   VS +0.32 beats luck 55% 2x +0.30 reg 3 gross +0.126 cost 0.001 rejected
+ T63G +0.32 beats luck 54% 2x +0.16 reg 1 gross +0.067 cost 0.024 rejected
+   B1 +0.28 beats luck 44% 2x +0.20 reg 2 gross +0.153 cost 0.011 rejected
+T126S +0.26 beats luck 41% 2x +0.17 reg 1 gross +0.067 cost 0.014 rejected
+T126G +0.15 beats luck 22% 2x +0.03 reg 1 gross +0.057 cost 0.018 rejected
+T252S +0.13 beats luck 18% 2x +0.06 reg 2 gross +0.071 cost 0.009 rejected
+T252G +0.10 beats luck 16% 2x -0.01 reg 2 gross +0.068 cost 0.013 rejected
+   M1 -0.00 beats luck 4% 2x -0.06 reg 1 gross +0.026 cost 0.004 rejected
+ S252 -0.04 beats luck 1% 2x -0.15 reg 2 gross +0.001 cost 0.008 rejected
+ S126 -0.23 beats luck 0% 2x -0.38 reg 1 gross -0.013 cost 0.010 rejected
+   N3 -0.29 beats luck 0% 2x -1.31 reg 0 gross +0.135 cost 0.090 rejected
+   N1 -0.49 beats luck 0% 2x -1.43 reg 0 gross +0.105 cost 0.079 rejected
+  F5R -0.55 beats luck 0% 2x -1.57 reg 1 gross +0.047 cost 0.075 rejected
+  K20 -0.63 beats luck 0% 2x -1.07 reg 0 gross +0.000 cost 0.013 rejected
+   X2 -0.83 beats luck 0% 2x -1.79 reg 1 gross +0.015 cost 0.074 rejected
+   X1 -0.86 beats luck 0% 2x -1.83 reg 1 gross +0.014 cost 0.074 rejected
+  R10 -1.12 beats luck 0% 2x -2.06 reg 0 gross +0.001 cost 0.062 rejected
+  K15 -1.13 beats luck 0% 2x -1.85 reg 0 gross -0.006 cost 0.027 rejected
+   R5 -1.44 beats luck 0% 2x -2.74 reg 1 gross +0.002 cost 0.087 rejected
+  F5C -1.61 beats luck 0% 2x -2.62 reg 0 gross -0.057 cost 0.075 rejected
+  K10 -1.80 beats luck 0% 2x -3.16 reg 0 gross -0.009 cost 0.061 rejected
+  F1R -2.07 beats luck 0% 2x -4.26 reg 1 gross +0.019 cost 0.166 rejected
+  F1C -2.47 beats luck 0% 2x -4.68 reg 0 gross -0.029 cost 0.166 rejected
+   R1 -2.65 beats luck 0% 2x -5.47 reg 0 gross +0.019 cost 0.189 rejected
+207s

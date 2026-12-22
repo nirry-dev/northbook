@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Northbook quant lab</title>
+<meta name="claude:search" content="A quant research terminal. Ten market models (GARCH, hidden Markov, Hawkes, Kalman, Kyle, order-flow imbalance, Avellaneda-Stoikov, Almgren-Chriss, Bayes, Monte Carlo) run live on a simulated order book, above the results of testing 31 trading ideas on real fund prices with Interactive Brokers Canada costs. Dark trading-desk dashboard with play and speed controls.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&family=STIX+Two+Text:ital@0;1&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#07090d;--panel:#101721;--line:#26303c;--ink:#ebf0f6;--dim:#acb8c7;--teal:#44e3cf;--a:#8b8ff8;--b:#f87171;--calm:#1f6f6b;--act:#b9770e;--str:#f87171}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Inter Tight",Inter,system-ui,sans-serif;line-height:1.08;margin:0;text-wrap:balance}
+h1{font-size:clamp(32px,4.2vw,52px);letter-spacing:-.015em}
+h2{font-size:clamp(25px,2.6vw,34px);letter-spacing:-.01em}
+h3{font-size:16px;letter-spacing:0}
+p{margin:0;max-width:68ch}
+.wrap{max-width:1480px;margin:0 auto;padding-inline:max(16px,3vw)}
+section{padding-block:clamp(36px,4.5vw,68px)}
+section+section{border-top:1px solid var(--line)}
+.dim{color:var(--dim)}
+.scroll{overflow-x:auto}
+button,select{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
+
+header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line)}
+header .wrap{display:flex;align-items:center;gap:6px 18px;min-height:56px;flex-wrap:wrap;padding-block:6px}
+header b{font:700 19px "Inter Tight",Inter,sans-serif}
+#mode{color:var(--dim);font-size:14px;flex:1 1 220px}
+#clock{font-variant-numeric:tabular-nums;font-size:15px}
+.ctl{display:flex;gap:6px}
+.ctl button{min-height:44px;min-width:48px;padding:0 13px;background:none;border:1px solid var(--line);border-radius:6px;cursor:pointer;font-size:14px}
+.ctl button:hover{border-color:var(--dim)}
+.ctl button[aria-pressed=true]{background:var(--teal);color:#041813;border-color:var(--teal);font-weight:600}
+
+.find{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,8fr);gap:28px 56px;align-items:center}
+.find p{margin-top:18px}
+.facts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:22px 32px;margin-top:40px;border-top:1px solid var(--line);padding-top:22px}
+.facts strong{display:block;font:700 34px/1.1 "Inter Tight",Inter,sans-serif}
+.facts span{display:block;font-size:14px;line-height:1.45;color:var(--dim);margin-top:6px;max-width:32ch}
+svg{display:block;width:100%;overflow:visible}
+svg text{font:13px Inter,system-ui,sans-serif;fill:var(--dim)}
+svg .hi{fill:var(--ink);font-weight:600}
+
+.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:26px}
+.pan{background:var(--panel);border-radius:8px;padding:14px 14px 12px;display:flex;flex-direction:column}
+.eq{font:italic 16px/1.3 "STIX Two Text",Cambria,Georgia,serif;color:var(--teal);margin:5px 0 9px;min-height:21px}
+.eq sub,.eq sup{font-size:.7em;line-height:0}
+canvas{display:block;width:100%;height:158px}
+.key{display:flex;flex-wrap:wrap;gap:2px 13px;font-size:13px;color:var(--dim);margin-top:6px;min-height:20px}
+.key i{display:inline-block;width:11px;height:3px;border-radius:2px;margin-right:5px;vertical-align:middle}
+.pan dl{display:grid;grid-template-columns:1fr auto;gap:1px 10px;margin:9px 0 0;font-size:13.5px;line-height:1.5}
+.pan dt{color:var(--dim)}
+.pan dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
+.pan .say{font-size:13.5px;line-height:1.42;margin-top:auto;padding-top:9px}
+#log{list-style:none;margin:9px 0 0;padding:0;font-size:13px;line-height:1.42;height:292px;overflow:hidden}
+#log li{padding:4px 0;border-top:1px solid var(--line)}
+#log span{color:var(--dim);font-variant-numeric:tabular-nums;margin-right:7px}
+
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:36px 56px;margin-top:28px}
+.two h3{font-size:19px;margin-bottom:8px}
+.two p{margin-bottom:16px}
+table{border-collapse:collapse;width:100%;font-size:14.5px;font-variant-numeric:tabular-nums}
+th{font-weight:500;color:var(--dim);text-align:left;padding:8px 12px 8px 0;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:9px 12px 9px 0;border-bottom:1px solid var(--line);vertical-align:top}
+.n{text-align:right}
+#ideas tr[data-i]{cursor:pointer}
+#ideas tr[data-i]:hover td,#ideas tr[aria-selected=true] td{background:#0e2f30}
+#ideas td:first-child{padding-left:10px}
+#ideas button{background:none;border:0;padding:0;text-align:left;cursor:pointer;color:inherit}
+.no{color:var(--b)}.yes{color:var(--teal)}
+.curve{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:20px 48px;align-items:start;margin:26px 0 20px}
+.curve ul{margin:10px 0 0;padding:0;list-style:none;font-size:15px}
+.curve li{padding:7px 0;border-top:1px solid var(--line);display:flex;justify-content:space-between;gap:14px}
+.curve li span+span{flex:none}
+.box{max-height:560px;overflow:auto;border-top:1px solid var(--line)}
+.box th{position:sticky;top:0;background:var(--bg)}
+.orders{list-style:none;margin:0;padding:0}
+.orders li{display:grid;grid-template-columns:78px minmax(0,1fr);gap:2px 14px;padding:11px 0;border-top:1px solid var(--line);font-size:15px}
+.orders small{display:block;font-size:14px;color:var(--dim);line-height:1.45}
+.notes{columns:2;column-gap:56px;font-size:15px}
+.notes p{break-inside:avoid;margin-bottom:15px}
+#tip{position:fixed;z-index:9;pointer-events:none;background:#eef6e2;color:#041813;font-size:13px;line-height:1.4;padding:6px 9px;border-radius:5px;max-width:270px;opacity:0;font-variant-numeric:tabular-nums}
+@media(max-width:1180px){.grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:900px){.find,.curve,.two{grid-template-columns:minmax(0,1fr)}.grid,.facts{grid-template-columns:repeat(2,minmax(0,1fr))}.notes{columns:1}}
+@media(max-width:560px){.grid{grid-template-columns:minmax(0,1fr)}header{position:static}#ideas .opt{display:none}.facts strong{font-size:28px}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <b>Northbook</b><span id="mode">Loading the recorded session</span><span id="clock"></span>
+  <div class="ctl" role="group" aria-label="Playback"><button id="play" aria-pressed="false">Play</button><button id="s1" data-s="1">1×</button><button id="s10" data-s="10">10×</button><button id="s40" data-s="40">40×</button></div>
+</div></header>
+<main>
+<section><div class="wrap">
+  <div class="find">
+    <div><h1 id="title"></h1><p id="lede"></p></div>
+    <div><svg id="dots" height="390" role="img" aria-label="Research-period Sharpe ratio of each idea against the best result found in markets with no edge"></svg></div>
+  </div>
+  <div class="facts" id="facts"></div>
+</div></section>
+
+<section><div class="wrap">
+  <h2>Ten models on one live order book</h2>
+  <p class="dim" style="margin-top:10px" id="feednote">This is a simulated stock, recorded for 30 minutes. The same engine takes live IBKR ticks when run locally. No panel is a trading result.</p>
+  <div class="grid" id="grid"></div>
+</div></section>
+
+<section><div class="wrap">
+  <h2>Every idea, and what stopped it</h2>
+  <p class="dim" style="margin-top:10px">Real daily prices for 22 US-listed funds. Returns are after IBKR Canada costs and with market exposure removed. Pick a row to see its path.</p>
+  <div class="curve"><div><svg id="path" height="300" role="img" aria-label="Cumulative return of the selected idea"></svg></div><div><h3 id="pname" style="font-size:19px"></h3><ul id="pgates"></ul><p id="pnote" style="font-size:15px;margin-top:12px"></p></div></div>
+  <div class="box" tabindex="0" aria-label="All ideas"><table id="ideas"><thead><tr><th style="padding-left:10px">Idea</th><th class="opt">Model</th><th class="n">Sharpe</th><th class="n">Beats luck</th><th class="n opt">Costs a year</th><th class="n opt">At double cost</th><th>Outcome</th></tr></thead><tbody></tbody></table></div>
+</div></section>
+
+<section><div class="wrap">
+  <h2>Can this lab tell an edge from luck?</h2>
+  <div class="two">
+    <div><h3 id="powt"></h3><p class="dim">Simulated markets with an edge of known size planted in them. A lab that rejects everything would score zero here.</p><svg id="power" height="250" role="img" aria-label="Share of planted edges found, by strength"></svg></div>
+    <div><h3 id="mmt"></h3><p class="dim">Average result per share for each fill of the Avellaneda-Stoikov market maker, over 100 simulated sessions, in cents.</p><svg id="mm" height="250" role="img" aria-label="Market-making result per share split into parts"></svg></div>
+    <div><h3 id="ext"></h3><p class="dim" id="exn"></p><svg id="exec" height="250" role="img" aria-label="Cost of three ways to sell a large position"></svg></div>
+    <div><h3>What ran, by the numbers</h3><p class="dim">Counts from the runs behind this page.</p><table id="counts"><tbody></tbody></table></div>
+  </div>
+</div></section>
+
+<section><div class="wrap">
+  <h2>What an IBKR Canada account can automate</h2>
+  <p class="dim" style="margin-top:10px">IBKR Canada refuses API orders for anything traded on a Canadian exchange, so the lab trades US listings only and blocks the rest before they leave the computer.</p>
+  <div class="two">
+    <div><h3>Sample orders through the guard</h3><ul class="orders" id="orders"></ul></div>
+    <div><h3 id="fxt"></h3><p class="dim">Buying and selling US$10,000 of a US$100 fund, in US dollars of cost. Venue fee assumed at $0.003 a share.</p><svg id="fx" height="270" role="img" aria-label="Round-trip cost by pricing plan and currency route"></svg></div>
+  </div>
+  <h3 style="font-size:19px;margin:36px 0 10px">Where each model gets its data</h3>
+  <div class="scroll"><table id="feeds"><thead><tr><th>Model</th><th>IBKR request</th><th>Supplies</th></tr></thead><tbody></tbody></table></div>
+</div></section>
+
+<section><div class="wrap">
+  <h2>What to doubt</h2>
+  <div class="notes" id="notes" style="margin-top:22px"></div>
+</div></section>
+</main>
+<div id="tip" role="status"></div>
+<script src="app.js"></script>
+</body>
+</html>

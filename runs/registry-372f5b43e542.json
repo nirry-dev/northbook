@@ -1,0 +1,298 @@
+{
+ "daily": [
+  {
+   "id": "T63G",
+   "family": "Trend",
+   "claim": "Funds keep moving the way they moved over 63 days (garch volatility scaling)",
+   "model": "GARCH",
+   "params": {
+    "n": 63,
+    "vol": "garch"
+   }
+  },
+  {
+   "id": "T63S",
+   "family": "Trend",
+   "claim": "Funds keep moving the way they moved over 63 days (simple volatility scaling)",
+   "model": "GARCH",
+   "params": {
+    "n": 63,
+    "vol": "simple"
+   }
+  },
+  {
+   "id": "T126G",
+   "family": "Trend",
+   "claim": "Funds keep moving the way they moved over 126 days (garch volatility scaling)",
+   "model": "GARCH",
+   "params": {
+    "n": 126,
+    "vol": "garch"
+   }
+  },
+  {
+   "id": "T126S",
+   "family": "Trend",
+   "claim": "Funds keep moving the way they moved over 126 days (simple volatility scaling)",
+   "model": "GARCH",
+   "params": {
+    "n": 126,
+    "vol": "simple"
+   }
+  },
+  {
+   "id": "T252G",
+   "family": "Trend",
+   "claim": "Funds keep moving the way they moved over 252 days (garch volatility scaling)",
+   "model": "GARCH",
+   "params": {
+    "n": 252,
+    "vol": "garch"
+   }
+  },
+  {
+   "id": "T252S",
+   "family": "Trend",
+   "claim": "Funds keep moving the way they moved over 252 days (simple volatility scaling)",
+   "model": "GARCH",
+   "params": {
+    "n": 252,
+    "vol": "simple"
+   }
+  },
+  {
+   "id": "R1",
+   "family": "Sector reversal",
+   "claim": "Sectors that lagged over 1 days bounce back",
+   "model": "Mean reversion",
+   "params": {
+    "n": 1
+   }
+  },
+  {
+   "id": "R5",
+   "family": "Sector reversal",
+   "claim": "Sectors that lagged over 5 days bounce back",
+   "model": "Mean reversion",
+   "params": {
+    "n": 5
+   }
+  },
+  {
+   "id": "R10",
+   "family": "Sector reversal",
+   "claim": "Sectors that lagged over 10 days bounce back",
+   "model": "Mean reversion",
+   "params": {
+    "n": 10
+   }
+  },
+  {
+   "id": "S126",
+   "family": "Sector momentum",
+   "claim": "Sectors that led over 126 days keep leading",
+   "model": "Momentum",
+   "params": {
+    "n": 126
+   }
+  },
+  {
+   "id": "S252",
+   "family": "Sector momentum",
+   "claim": "Sectors that led over 252 days keep leading",
+   "model": "Momentum",
+   "params": {
+    "n": 252
+   }
+  },
+  {
+   "id": "G30",
+   "family": "Regime gate",
+   "claim": "Leaving the S&P when P(stress) passes 30% adds return",
+   "model": "HMM",
+   "params": {
+    "p": 0.3
+   }
+  },
+  {
+   "id": "G50",
+   "family": "Regime gate",
+   "claim": "Leaving the S&P when P(stress) passes 50% adds return",
+   "model": "HMM",
+   "params": {
+    "p": 0.5
+   }
+  },
+  {
+   "id": "G70",
+   "family": "Regime gate",
+   "claim": "Leaving the S&P when P(stress) passes 70% adds return",
+   "model": "HMM",
+   "params": {
+    "p": 0.7
+   }
+  },
+  {
+   "id": "VG",
+   "family": "Volatility timing",
+   "claim": "Holding less of the S&P when garch volatility is high adds return",
+   "model": "GARCH",
+   "params": {
+    "vol": "garch"
+   }
+  },
+  {
+   "id": "VS",
+   "family": "Volatility timing",
+   "claim": "Holding less of the S&P when simple volatility is high adds return",
+   "model": "GARCH",
+   "params": {
+    "vol": "simple"
+   }
+  },
+  {
+   "id": "K10",
+   "family": "Kalman pairs",
+   "claim": "A pair 1.0 s.d. off its filtered hedge ratio snaps back",
+   "model": "Kalman",
+   "params": {
+    "z": 1.0
+   }
+  },
+  {
+   "id": "K15",
+   "family": "Kalman pairs",
+   "claim": "A pair 1.5 s.d. off its filtered hedge ratio snaps back",
+   "model": "Kalman",
+   "params": {
+    "z": 1.5
+   }
+  },
+  {
+   "id": "K20",
+   "family": "Kalman pairs",
+   "claim": "A pair 2.0 s.d. off its filtered hedge ratio snaps back",
+   "model": "Kalman",
+   "params": {
+    "z": 2.0
+   }
+  },
+  {
+   "id": "N1",
+   "family": "Overnight",
+   "claim": "The S&P earns its return while the market is closed",
+   "model": "Session split",
+   "params": {
+    "set": "spy"
+   }
+  },
+  {
+   "id": "N3",
+   "family": "Overnight",
+   "claim": "US index funds earn their return while the market is closed",
+   "model": "Session split",
+   "params": {
+    "set": "index"
+   }
+  },
+  {
+   "id": "M1",
+   "family": "Turn of month",
+   "claim": "The S&P drifts up around month end",
+   "model": "Calendar",
+   "params": {}
+  },
+  {
+   "id": "F1C",
+   "family": "Order flow",
+   "claim": "1-day signed volume pressure continues",
+   "model": "OFI / Kyle",
+   "params": {
+    "n": 1,
+    "sign": 1
+   }
+  },
+  {
+   "id": "F1R",
+   "family": "Order flow",
+   "claim": "1-day signed volume pressure reverses",
+   "model": "OFI / Kyle",
+   "params": {
+    "n": 1,
+    "sign": -1
+   }
+  },
+  {
+   "id": "F5C",
+   "family": "Order flow",
+   "claim": "5-day signed volume pressure continues",
+   "model": "OFI / Kyle",
+   "params": {
+    "n": 5,
+    "sign": 1
+   }
+  },
+  {
+   "id": "F5R",
+   "family": "Order flow",
+   "claim": "5-day signed volume pressure reverses",
+   "model": "OFI / Kyle",
+   "params": {
+    "n": 5,
+    "sign": -1
+   }
+  },
+  {
+   "id": "H80",
+   "family": "Shock clustering",
+   "claim": "Leaving the S&P when shock intensity is above its 80% quantile adds return",
+   "model": "Hawkes",
+   "params": {
+    "q": 0.8
+   }
+  },
+  {
+   "id": "H90",
+   "family": "Shock clustering",
+   "claim": "Leaving the S&P when shock intensity is above its 90% quantile adds return",
+   "model": "Hawkes",
+   "params": {
+    "q": 0.9
+   }
+  },
+  {
+   "id": "X1",
+   "family": "Ridge blend",
+   "claim": "A purged ridge on all signals ranks funds (penalty 100)",
+   "model": "Fusion",
+   "params": {
+    "ridge": 100.0
+   }
+  },
+  {
+   "id": "X2",
+   "family": "Ridge blend",
+   "claim": "A purged ridge on all signals ranks funds (penalty 10000)",
+   "model": "Fusion",
+   "params": {
+    "ridge": 10000.0
+   }
+  },
+  {
+   "id": "B1",
+   "family": "Bayes blend",
+   "claim": "Sizing every strategy by its posterior edge beats picking one",
+   "model": "Bayes",
+   "params": {}
+  }
+ ],
+ "gates": {
+  "dsr": 0.95,
+  "pbo": 0.2,
+  "double_cost": 0.0,
+  "regimes": 2,
+  "vault_psr": 0.9
+ },
+ "research_end": "2021-12-31",
+ "rules": "Returns are net of IBKR Canada costs, over cash, after removing market beta. The vault opens once, for trials that pass every research gate and for the naive winner (best research Sharpe), which is shown as a control and cannot be accepted from it."
+}

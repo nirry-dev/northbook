@@ -1,0 +1,117 @@
+# Northbook
+
+A quant research lab: ten market models, an order-book simulator, an Interactive Brokers connection that follows IBKR Canada's rules, and a backtester that measures how often it fools itself.
+
+**Result.** 31 daily trading ideas were tested on 22 US-listed funds, 2009 to 2026, after IBKR Canada costs. None survived. One beat the luck bar in the research years (to 2021) and failed in the held-back years (2022 on). An independent audit then showed that its research result was mostly market exposure the hedge had missed.
+
+This is a research tool, not investment advice.
+
+![The desk: a simulated market, the ten models and the market maker's controls](app/assets/screenshot.png)
+
+## Desktop app
+
+`app` is a native Windows program in Rust. It carries its own copy of the simulator, the ten models and the research results, so it needs neither Python nor a server.
+
+| Page | What you can do |
+|---|---|
+| Desk | Run, speed up or shock a simulated market, trade in it, change the market maker and compare it with the defaults, open any of the ten models, connect IBKR prices |
+| Ideas | Change costs, hedge, luck bar and years, and see which of the 31 verdicts hold |
+| Execution | Plan the sale of a large position and test it on up to 1,000 simulated days |
+| Costs | Price a trade at IBKR Canada and see which checks would stop an order |
+| Alerts | Set limits that tell you, stop the market maker or pause the market |
+
+Keys: Space plays and pauses, B and S buy and sell, Esc closes a model, Ctrl+1 to Ctrl+5 switch pages.
+
+It reads prices from paper accounts only and contains no code that sends an order. Held-back years are included only for the one idea whose held-back years were opened.
+
+```powershell
+cd app
+cargo build --release
+powershell -ExecutionPolicy Bypass -File install.ps1      # installs for this user; remove it in Settings > Apps
+cargo test                                                # parity with the Python lab, then every control
+cargo test --test feed -- --ignored                       # IBKR connection against the stand-in gateway, about 35 s
+cargo test --test shots -- --ignored                      # pictures of every page, in target\shots
+target\release\northbook.exe 2082                         # replay one simulated day by number
+```
+
+Settings are kept in `%LOCALAPPDATA%\Northbook`. After redoing the research, run `python -m northbook.terminal.export_app` and `python tests/export_parity.py`, then build again.
+
+## Web page and Python lab
+
+Set up once, with Python 3.12 or later:
+
+```powershell
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install -e .[dev]
+.venv\Scripts\python.exe -m northbook.lab.prices --source yahoo     # downloaded prices are not in the repository
+```
+
+Then:
+
+```powershell
+.venv\Scripts\python.exe -m northbook.terminal.server                              # simulated market, http://127.0.0.1:8460
+.venv\Scripts\python.exe -m northbook.terminal.server --feed ibkr --symbol SPY     # live quotes from IB Gateway, paper port 4002
+.venv\Scripts\python.exe -m pytest -n 8                                            # all tests, about 15 s
+```
+
+Add `?replay` to the address to see the recorded session instead of the live one.
+
+### Connecting IBKR
+
+1. Install IB Gateway 10.51 or later and sign in to the **paper** account yourself. Nothing here asks for or stores a password.
+2. In Configure > Settings > API, turn on socket clients, keep "Read-Only API" on, and use port 4002.
+3. Start the server with `--feed ibkr`. The panels need about 31 minutes of quotes during US market hours before they fill in.
+
+Tick-by-tick quotes need a US market-data subscription. A default account can stream about two symbols at once.
+
+To try the connection without an account, start the stand-in gateway, then the server, in two terminals. Prices are simulated and the page says so.
+
+```powershell
+.venv\Scripts\python.exe -m northbook.ibkr.fakegateway --speed 20
+.venv\Scripts\python.exe -m northbook.terminal.server --feed ibkr --clock 20
+```
+
+### Redo the research
+
+```powershell
+.venv\Scripts\python.exe -m northbook.lab.prices --source ibkr      # or yahoo
+.venv\Scripts\python.exe -m northbook.lab.campaign                  # daily ideas and calibration, about 4 min
+.venv\Scripts\python.exe -m northbook.lab.book                      # order-book ideas, about 20 s
+.venv\Scripts\python.exe audit\verify.py                            # independent recomputation, exits 1 on any mismatch
+.venv\Scripts\python.exe -m northbook.terminal.build                # rebuild the page's data
+```
+
+## Layout
+
+| Folder | Contents |
+|---|---|
+| `northbook/models` | Monte Carlo ES, GARCH, hidden Markov, Hawkes, Bayes, Kalman, Kyle, order-flow imbalance, Avellaneda-Stoikov, Almgren-Chriss |
+| `northbook/market` | Event-by-event order-book simulator |
+| `northbook/ibkr` | Connection, request pacing, order guard, fees, stand-in gateway |
+| `northbook/lab` | Prices, idea registry, backtester, pass rules, order-book study |
+| `northbook/terminal`, `site` | Live engine, server and page |
+| `app` | Desktop app in Rust |
+| `audit` | A second agent's code, written without seeing the lab's |
+| `runs` | Results, idea registries, and a log of each time the held-back years were opened |
+
+## IBKR Canada rules built in
+
+- API orders for anything listed on a Canadian exchange are refused before they are sent, because IBKR Canada does not accept them.
+- Orders go only to paper ports and paper (`DU`) accounts, as limit orders for whole shares, up to US$25,000. There is no short selling in cash, TFSA or RRSP accounts.
+- The terminal's connection is read-only and has no order code. The shadow market maker is a calculation.
+- Requests are paced to IBKR's published history and tick limits.
+
+## What to doubt
+
+- **No real gateway has been used.** Both connections, Python and Rust, were tested only against the stand-in, which speaks IBKR's message format. Prices are from Yahoo Finance.
+- **One pass rule changed after results were seen.** The first luck test (a deflated Sharpe ratio of 0.95) found only 8% of planted edges with a Sharpe of 1.6. Its replacement compares each idea with the best of 31 in simulated no-edge markets. That change let G50 reach the held-back years. See `AMENDMENTS` in `lab/registry.py`.
+- **The overfit test was too easy.** Over all 31 ideas the probability of overfitting is 6%. Among the 14 with a positive Sharpe it is 35%, which would fail the 20% limit.
+- **The market hedge flatters.** It is a trailing one-year beta, so it lags after crashes, and it is free. Use a hedge known at the open and charge for it before trusting any gated S&P idea.
+- **Costs left out:** US dividend withholding, other taxes, currency moves, broker financing spread, and overnight financing for N1 and N3.
+- **Assumed, not sourced:** a venue fee of $0.003 a share, no maker rebates, half-spreads of 1 to 4 basis points at the open, 1% a year to borrow.
+- **Order-book results come from a simulator** and say nothing about whether a real stock is predictable.
+- IBKR stamps ticks to the second, so arrival time on this computer is used. Prints on one side within a millisecond count as one order. If ticks arrive in batches of 20 ms, the Hawkes decay reads about 10% too slow; at 100 ms, about 40%.
+
+## The audit
+
+`runs/audit.json` holds the audit after the fix. The first audit failed 58 of 316 checks, all from one closing trade the backtester had not charged for. `last_day_diagnosis` in that file describes that first run.

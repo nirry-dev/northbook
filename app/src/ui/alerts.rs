@@ -1,0 +1,121 @@
+//! Rules that watch the market for you, and a record of what happened.
+
+use super::theme::*;
+use crate::engine::{Act, Metric, Rule};
+use crate::feed::World;
+use crate::fmt::*;
+use eframe::egui::*;
+
+pub fn defaults() -> Vec<Rule> {
+    vec![
+        Rule { on: true, metric: Metric::Stress, above: true, level: 60.0, act: Act::Tell },
+        Rule { on: true, metric: Metric::MakerPnl, above: false, level: -1000.0, act: Act::StopQuoting },
+        Rule { on: false, metric: Metric::Shortfall, above: true, level: 120.0, act: Act::Pause },
+    ]
+}
+
+pub struct Alerts {
+    pub only: bool,
+}
+
+pub fn value(m: Metric, v: f64) -> String {
+    let (a, b, step) = m.unit();
+    let dp = if step >= 1.0 { 0 } else if step >= 0.1 { 1 } else { 2 };
+    format!("{}{a}{}{b}", if v < 0.0 { "−" } else { "" }, num(v.abs(), dp))
+}
+
+pub fn show(ui: &mut Ui, w: &mut World, s: &mut Alerts) {
+    CentralPanel::no_frame().show(ui, |ui| {
+        wide(ui, |ui| {
+            let n = w.eng.rules.iter().filter(|r| r.on).count();
+            ui.label(head(match n { 0 => "No alerts are on.".to_string(), 1 => "One alert is watching the market.".into(), n => format!("{n} alerts are watching the market.") }, 22.0));
+            ui.label(dim("Each one fires once when its limit is crossed. It can fire again after the value has been back inside for a minute."));
+            ui.add_space(8.0);
+            rules(ui, w);
+            ui.add_space(6.0);
+            rule(ui);
+            journal(ui, w, s);
+        })
+    });
+}
+
+fn rules(ui: &mut Ui, w: &mut World) {
+    let mut list = w.eng.rules.clone();
+    let mut drop = None;
+    let ready = w.eng.ready();
+    for (i, r) in list.iter_mut().enumerate() {
+        ui.push_id(i, |ui| {
+            let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::hover());
+            ui.painter().rect_filled(row, 6.0, PANEL);
+            let now = w.eng.metric(r.metric);
+            ui.scope_builder(UiBuilder::new().max_rect(row.shrink2(vec2(14.0, 5.0))).layout(Layout::left_to_right(Align::Center)), |ui| {
+                ui.checkbox(&mut r.on, "When").on_hover_text("Turn this alert on or off");
+                let old = r.metric;
+                ComboBox::from_id_salt("metric").width(200.0).selected_text(r.metric.name()).show_ui(ui, |ui| {
+                    for m in Metric::ALL {
+                        ui.selectable_value(&mut r.metric, m, m.name());
+                    }
+                });
+                if r.metric != old {
+                    r.level = if ready { (w.eng.metric(r.metric) / r.metric.unit().2).round() * r.metric.unit().2 } else { 0.0 };
+                }
+                choose(ui, &mut r.above, &[(true, "goes above"), (false, "falls below")]);
+                let m = r.metric;
+                ui.add_sized([96.0, 30.0], DragValue::new(&mut r.level).speed(m.unit().2).custom_formatter(move |v, _| value(m, v)).custom_parser(|s| {
+                    s.replace([',', '$', ' ', '%', '¢'], "").replace("shares", "").replace('−', "-").parse().ok()
+                }))
+                .on_hover_text("Drag, or click to type");
+                ui.label(dim("then"));
+                ComboBox::from_id_salt("act").width(140.0).selected_text(r.act.name()).show_ui(ui, |ui| {
+                    for a in Act::ALL {
+                        ui.selectable_value(&mut r.act, a, a.name());
+                    }
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.button("Remove").clicked() {
+                        drop = Some(i);
+                    }
+                    if ready {
+                        let hit = if r.above { now > r.level } else { now < r.level };
+                        ui.label(RichText::new(format!("Now {}{}", value(r.metric, now), if hit && r.on { ", past the limit" } else { "" })).color(if hit && r.on { INK } else { DIM }));
+                    }
+                });
+            });
+        });
+    }
+    if let Some(i) = drop {
+        list.remove(i);
+    }
+    ui.add_space(2.0);
+    if ui.add_enabled(list.len() < 8, Button::new("Add an alert")).clicked() {
+        list.push(Rule { on: true, metric: Metric::Position, above: true, level: 600.0, act: Act::Tell });
+    }
+    if list != w.eng.rules {
+        w.eng.set_rules(list);
+    }
+}
+
+fn journal(ui: &mut Ui, w: &World, s: &mut Alerts) {
+    ui.horizontal(|ui| {
+        ui.label(head("What happened", 17.0));
+        ui.add_space(8.0);
+        choose(ui, &mut s.only, &[(false, "Everything"), (true, "Alerts only")]);
+    });
+    ui.add_space(2.0);
+    let rows: Vec<_> = w.eng.log.iter().rev().filter(|n| !s.only || n.alert.is_some()).collect();
+    if rows.is_empty() {
+        ui.label(dim(if s.only { "No alert has fired yet." } else { "Nothing yet. Trades you make, regime changes and alerts appear here." }));
+    }
+    ScrollArea::vertical().id_salt("log").auto_shrink([false; 2]).show_rows(ui, 24.0, rows.len(), |ui, range| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        for n in &rows[range] {
+            let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
+            resp.widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("{} {}: {}", clock(w.clock0 + n.t), n.who, n.text)));
+            let p = ui.painter();
+            let y = r.center().y;
+            p.text(pos2(r.left(), y), Align2::LEFT_CENTER, clock(w.clock0 + n.t), body(14.0), DIM);
+            p.text(pos2(r.left() + 80.0, y), Align2::LEFT_CENTER, n.who, strong(14.0), if n.alert.is_some() { RED } else { INK });
+            p.text(pos2(r.left() + 150.0, y), Align2::LEFT_CENTER, &n.text, body(14.0), INK);
+        }
+    });
+}
