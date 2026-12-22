@@ -111,7 +111,7 @@ Add `?replay` to the address to see the recorded session instead of the live one
 
 1. Install IB Gateway 10.51 or later and sign in to the **paper** account yourself. Nothing here asks for or stores a password.
 2. In Configure > Settings > API, turn on socket clients and use port 4002. Keep "Read-Only API" on unless you want the app to place paper orders.
-3. Start the server with `--feed ibkr`. The panels need about 31 minutes of quotes during US market hours before they fill in.
+3. Start the server with `--feed ibkr`. The panels need 32 minutes of quotes during US market hours before they fill in.
 
 Tick-by-tick quotes need a US market-data subscription. A default account can stream about two symbols at once.
 

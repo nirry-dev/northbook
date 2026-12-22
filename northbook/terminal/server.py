@@ -36,7 +36,7 @@ class Hub:
             await self.send(dict(kind=self.a.feed, symbol=self.a.symbol, invented=self.invented, frame=e.frame(heavy=e.now % 15 == 0 or e.now == last + 1 and self.fresh)))
             self.fresh = False
         elif e.now // 30 != last // 30:
-            await self.send(dict(kind=self.a.feed, status=f"Warming up: {e.now // 60} of about 31 minutes of data collected"))
+            await self.send(dict(kind=self.a.feed, status=f"Warming up: {e.now // 60} of 32 minutes of data collected"))
         return e.now
 
     async def simulated(self):
