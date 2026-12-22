@@ -64,6 +64,17 @@ Each claim and what would count as passing was written in `northbook/real/plan.p
 | On other stocks too, acting on a short signal costs more with options than with shares | For 99.6% of them, and typically 4.5 times as much: $12.20 in and out against $2.26 | Passed |
 | The spreads measured in January 2024 still cover AAPL's options in October 2026 | For 3 of 24 contracts. AAPL's typical spread was 30 cents, 3.0% of the price, against 1.1% in 2024 | Failed |
 
+**Paper trades on live crypto prices.** Eight pairs on Kraken, 01:20 to 08:22 New York time on 22 December 2026.
+
+| Claim | Result | |
+|---|---|---|
+| More money waiting to buy than to sell in the ten best prices means the price rises over the next 5 seconds | It explains 2.7% of the moves, between 2.3% and 3.1% | Passed |
+| Trading on that pressure pays before fees | 0.005% lost on each of 8,489 paper trades | Failed |
+| Trading on that pressure pays after fees | 1.605% lost on each of 8,489 paper trades | Failed |
+| A Canadian-dollar price that has fallen behind its US-dollar price, against their ten-minute norm, catches up over the next 30 seconds | It explains 5.4% of the moves, between 0.3% and 10.9% | Passed |
+| Trading that catch-up pays before fees | 0.033% lost on each of 209 paper trades | Failed |
+| Trading that catch-up pays after fees | 1.633% lost on each of 209 paper trades | Failed |
+
 **Daily ideas on prices from before the first study.** US shares, industries, Treasuries and currencies, 1929 to 2005, after costs of 0.03% a trade. Trading cost many times that before 1975, so this tests the ideas and not what anyone earned.
 
 | Claim | Result | |

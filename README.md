@@ -183,7 +183,7 @@ The data that may be passed on is on the [research branch](https://github.com/ni
 - **The market hedge flatters.** It is a trailing one-year beta, so it lags after crashes, and it is free. Use a hedge known at the open and charge for it before trusting any gated S&P idea.
 - **Costs left out:** US dividend withholding, other taxes, currency moves, broker financing spread, and overnight financing for N1 and N3.
 - **Assumed, not sourced:** a venue fee of $0.003 a share, no maker rebates, half-spreads of 1 to 4 basis points at the open, 1% a year to borrow.
-- **The desk's market is simulated** unless you replay a recorded day or connect IBKR. On recorded days trading the forecast lost money at every source, and so did the market maker.
+- **The desk's market is simulated** unless you replay a recorded day or connect IBKR. On recorded days trading the forecast lost money at every source, and so did the market maker. Seven hours of paper trades on live crypto prices lost money too, even before fees.
 - **The forecast failed its test at the best national prices.** A few trades reported far from the market upset it. The app now leaves such trades out, which helps on the same two days but hasn't been tested on new ones.
 - IBKR stamps ticks to the second, so arrival time on this computer is used. Prints on one side within a millisecond count as one order. If ticks arrive in batches of 20 ms, the Hawkes decay reads about 10% too slow; at 100 ms, about 40%.
 

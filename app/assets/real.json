@@ -357,6 +357,72 @@
    ]
   },
   {
+   "title": "Paper trades on live crypto prices",
+   "data": "Eight pairs on Kraken, 01:20 to 08:22 New York time on 22 December 2026",
+   "rows": [
+    {
+     "claim": "More money waiting to buy than to sell in the ten best prices means the price rises over the next 5 seconds",
+     "result": "It explains 2.7% of the moves, between 2.3% and 3.1%",
+     "passed": true,
+     "range": [
+      0.023179115620990152,
+      0.02733815447731242,
+      0.031095276435678568
+     ]
+    },
+    {
+     "claim": "Trading on that pressure pays before fees",
+     "result": "0.005% lost on each of 8,489 paper trades",
+     "passed": false,
+     "range": [
+      -0.5322595470004854,
+      -0.4566335257391916,
+      -0.3814819664673903
+     ]
+    },
+    {
+     "claim": "Trading on that pressure pays after fees",
+     "result": "1.605% lost on each of 8,489 paper trades",
+     "passed": false,
+     "range": [
+      -160.53225954700028,
+      -160.45663352573902,
+      -160.38148196646725
+     ]
+    },
+    {
+     "claim": "A Canadian-dollar price that has fallen behind its US-dollar price, against their ten-minute norm, catches up over the next 30 seconds",
+     "result": "It explains 5.4% of the moves, between 0.3% and 10.9%",
+     "passed": true,
+     "range": [
+      0.0033561235655869127,
+      0.05433072485759798,
+      0.1088589723073681
+     ]
+    },
+    {
+     "claim": "Trading that catch-up pays before fees",
+     "result": "0.033% lost on each of 209 paper trades",
+     "passed": false,
+     "range": [
+      -5.405589874042036,
+      -3.3386124401913873,
+      -1.639030912746364
+     ]
+    },
+    {
+     "claim": "Trading that catch-up pays after fees",
+     "result": "1.633% lost on each of 209 paper trades",
+     "passed": false,
+     "range": [
+      -165.40558987404205,
+      -163.3386124401914,
+      -161.63903091274636
+     ]
+    }
+   ]
+  },
+  {
    "title": "Daily ideas on prices from before the first study",
    "data": "US shares, industries, Treasuries and currencies, 1929 to 2005, after costs of 0.03% a trade. Trading cost many times that before 1975, so this tests the ideas and not what anyone earned",
    "rows": [
