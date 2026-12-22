@@ -75,6 +75,11 @@ fn shots() {
             (w.orders.route, w.orders.with.options) = (Route::Hold, true);
             w.orders.list.retain(|o| o.state != State::Waiting);
         }),
+        ("orders-practice", |h| {
+            tab(h, Tab::Orders);
+            let mut w = h.state().world.lock().unwrap();
+            (w.orders.route, w.orders.with.options) = (Route::Practice, true);
+        }),
         ("orders-daily", |h| {
             tab(h, Tab::Orders);
             account(h);
@@ -87,6 +92,14 @@ fn shots() {
             account(h);
         }),
         ("real", |h| tab(h, Tab::Real)),
+        ("real-lower", |h| {
+            tab(h, Tab::Real);
+            h.hover_at(eframe::egui::pos2(600.0, 600.0));
+            for _ in 0..8 {
+                h.event(eframe::egui::Event::MouseWheel { unit: eframe::egui::MouseWheelUnit::Point, delta: eframe::egui::vec2(0.0, -185.0), modifiers: Default::default(), phase: eframe::egui::TouchPhase::Move, source: eframe::egui::MouseWheelSource::Wheel });
+                h.run_steps(4);
+            }
+        }),
         ("alerts-trade", |h| {
             tab(h, Tab::Alerts);
             let mut w = h.state().world.lock().unwrap();
