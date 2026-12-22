@@ -2,6 +2,7 @@
 
   python -m northbook.real.live --hours 7         trade on paper; every order is written down before it fills
   python -m northbook.real.live --score           score everything recorded since the paper trader started
+  --session 2 with either is the second plan's recording, by its stricter rule
 """
 import argparse
 import asyncio
@@ -15,6 +16,7 @@ from .ticks import OUT, ahead, bound
 
 RULES = plan.CRYPTO
 JOURNAL = crypto.ROOT / "data" / "paper" / "crypto.jsonl"
+SECOND = JOURNAL.with_name("crypto2.jsonl")
 FAMILY = {p: f for f in ("pressure", "catch_up") for p in RULES[f]["slopes"]}
 
 
@@ -74,15 +76,15 @@ class Trader:
         self.seen.append((t, out))
 
 
-def live(hours):
-    JOURNAL.parent.mkdir(parents=True, exist_ok=True)
+def live(hours, journal=JOURNAL, name=plan.digest()):
+    journal.parent.mkdir(parents=True, exist_ok=True)
     n = collections.Counter()
-    with open(JOURNAL, "a", encoding="utf8") as f:
+    with open(journal, "a", encoding="utf8") as f:
         def write(x):
             n[x["does"]] += 1
             f.write(json.dumps(x) + "\n")
             f.flush()
-        write(dict(does="start", t=int(time.time()), plan=plan.digest()))
+        write(dict(does="start", t=int(time.time()), plan=name))
         tr = Trader(write)
 
         def take(raw):
@@ -138,5 +140,9 @@ if __name__ == "__main__":
     a = argparse.ArgumentParser()
     a.add_argument("--hours", type=float, default=1.0)
     a.add_argument("--score", action="store_true")
+    a.add_argument("--session", type=int, default=1)
     a = a.parse_args()
-    score() if a.score else live(a.hours)
+    if a.score:
+        score()
+    else:
+        live(a.hours, *((SECOND, plan.digest2()) if a.session == 2 else ()))
